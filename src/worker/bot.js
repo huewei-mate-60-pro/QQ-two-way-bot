@@ -3052,11 +3052,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       ] };
     } else if (data === 'adm:more') {
       const pm = config.pmBot;
-      text = `⚙️ <b>更多设置</b>\n\n验证超时：${Number(pm.verifyTimeoutMinutes ?? 3)} 分钟\n验证最多失败：${Number(pm.maxVerifyFailures ?? 3)} 次\n冷却：${Number(pm.cooldownMinutes ?? 10)} 分钟\n记录保留：${Number(pm.chatRetentionDays ?? 0)} 天\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}`;
+      text = `⚙️ <b>更多设置</b>\n\n验证超时：${Number(pm.verifyTimeoutMinutes ?? 3)} 分钟\n验证最多失败：${Number(pm.maxVerifyFailures ?? 3)} 次\n记录保留：${Number(pm.chatRetentionDays ?? 0)} 天\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}`;
       const tgl = (label, key, def=true) => ({ text: `${(pm[key] === undefined ? def : pm[key]) ? '✅' : '⬜'} ${label}`, callback_data: `adm:toggle:cfg:${key}` });
       markup = { inline_keyboard: [
         [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
-        [{ text: '⏱ 冷却分钟', callback_data: 'adm:set:cooldown' }, { text: '🗂 记录保留天数', callback_data: 'adm:set:retention' }],
+        [{ text: '🗂 记录保留天数', callback_data: 'adm:set:retention' }],
         [tgl('蜜罐陷阱', 'enableHoneypot'), tgl('CAS 黑名单检查', 'enableCasCheck')],
         [tgl('拦截未验证媒体', 'blockUnverifiedMedia', false), tgl('同步机器人简介', 'syncBotDescription')],
         [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }],
