@@ -1003,9 +1003,9 @@ async function processVisitorMessage(env, requestOrigin, msg, config = null) {
   if (autoText && msg.from?.id) {
     const uid = String(msg.from.id);
     const cdKey = `autoreply_cd:${uid}`;
-    const inCooldown = null;
+    const inCooldown = env.TOPIC_MAP && Number(pmBot.autoReplyCooldownMinutes || 0) > 0 ? await env.TOPIC_MAP.get(cdKey) : null;
     if (!inCooldown) {
-      const cdMinutes = 0; // every message gets auto-reply
+      const cdMinutes = Math.min(Math.max(Number(pmBot.autoReplyCooldownMinutes || 0), 0), 1440);
       if (env.TOPIC_MAP && cdMinutes > 0) {
         await env.TOPIC_MAP.put(cdKey, '1', { expirationTtl: cdMinutes * 60 });
       }
@@ -1016,7 +1016,7 @@ async function processVisitorMessage(env, requestOrigin, msg, config = null) {
         text: autoText,
       }).catch(() => null);
       if (sentAuto?.result?.message_id) {
-        await new Promise((r) => setTimeout(r, 5000));
+        await new Promise((r) => setTimeout(r, Math.max(0, Number(pmBot.autoReplyDeleteSec ?? 5)) * 1000));
         await tgCall(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: sentAuto.result.message_id }).catch(() => {});
       }
     }
@@ -2652,6 +2652,11 @@ async function handleOwnerDmReply(env, requestOrigin, msg, config, parsed) {
     } else if (admInput === 'autoreply') {
       cfg.pmBot.autoReplyText = val;
       cfg.pmBot.autoReplyEnabled = true;
+    } else if (admInput === 'ardel' || admInput === 'arcd') {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0) reply = '⚠️ 请输入大于等于 0 的数字';
+      else if (admInput === 'ardel') { cfg.pmBot.autoReplyDeleteSec = n; reply = `✅ 自动回复删除时间已改为 ${n} 秒`; }
+      else { cfg.pmBot.autoReplyCooldownMinutes = n; reply = n === 0 ? '✅ 自动回复改为每条都回' : `✅ 自动回复间隔已改为 ${n} 分钟`; }
     } else if (admInput === 'verify') {
       const mins = Number(val);
       if (!Number.isFinite(mins) || mins < 1) reply = '⚠️ 请输入大于 0 的分钟数';
@@ -2964,6 +2969,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
           delkw: '✏️ 发要删除的屏蔽词',
           welcome: '✏️ 发新的欢迎语（整段）',
           autoreply: '✏️ 发新的自动回复内容',
+          ardel: '✏️ 发自动回复删除秒数（数字，0=立马删）',
+          arcd: '✏️ 发自动回复间隔分钟（数字，0=每条都回）',
           verify: '✏️ 发免验证分钟数（数字）',
           unban: '✏️ 发要解除封禁的访客 ID（数字）',
         };
@@ -3019,8 +3026,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         [{ text: '🔓 输入 ID 解封', callback_data: 'adm:set:unban' }],
       ] };
     } else if (data === 'adm:autoreply') {
-      text = `💬 <b>自动回复</b>\n\n状态：${config.pmBot.autoReplyEnabled ? '开（每条都回）' : '关'}\n内容：${escapeHtml(config.pmBot.autoReplyText || '（未设置）')}\n发送后 5 秒自动删除`;
-      markup = { inline_keyboard: [[{ text: config.pmBot.autoReplyEnabled ? '⏸ 关闭' : '▶️ 开启', callback_data: 'adm:toggle:autoreply' }, { text: '✏️ 改内容', callback_data: 'adm:set:autoreply' }]] };
+      text = `💬 <b>自动回复</b>\n\n状态：${config.pmBot.autoReplyEnabled ? '开' : '关'}\n内容：${escapeHtml(config.pmBot.autoReplyText || '（未设置）')}\n删除时间：发送后 ${Number(config.pmBot.autoReplyDeleteSec ?? 5)} 秒\n回复间隔：${Number(config.pmBot.autoReplyCooldownMinutes || 0) === 0 ? '每条都回' : `${Number(config.pmBot.autoReplyCooldownMinutes)} 分钟`}`;
+      markup = { inline_keyboard: [[{ text: config.pmBot.autoReplyEnabled ? '⏸ 关闭' : '▶️ 开启', callback_data: 'adm:toggle:autoreply' }, { text: '✏️ 改内容', callback_data: 'adm:set:autoreply' }], [{ text: '⏱ 改删除秒数', callback_data: 'adm:set:ardel' }, { text: '⏱ 改间隔分钟', callback_data: 'adm:set:arcd' }]] };
     } else if (data === 'adm:checkin') {
       const t = await getMemberTicket(env, cq.from, config.community);
       text = `🌸 <b>我的签到</b>\n\n积分：${t.points} · 连续 ${t.streak} 天 · 累计 ${t.totalDays} 天\n今日：${t.checkedInToday ? '✅ 已签（每天 6:00-6:29 自动）' : '未签'}`;
