@@ -2911,6 +2911,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
     }
     await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
     const chatId = cq.message?.chat?.id;
+    if (data === 'adm:home') {
+      await handlePrivatePanelCommand(env, requestOrigin, { chat: { id: chatId }, from: cq.from }, config, { isStart: true });
+      if (cq.message?.message_id) await tgCall(env, 'deleteMessage', { chat_id: chatId, message_id: cq.message.message_id }).catch(() => {});
+      return;
+    }
     if (data.startsWith('adm:block:')) {
       const targetUid = data.slice('adm:block:'.length);
       const cand = await safeGetJSON(env.TOPIC_MAP, `blockcand:${targetUid}`, null).catch(() => null);
@@ -3062,6 +3067,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       markup = { inline_keyboard: [
         [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
         [{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }],
+        [{ text: '⬅️ 返回', callback_data: 'adm:home' }],
       ] };
     } else if (data === 'adm:autoreply') {
       text = `💬 <b>自动回复</b>\n\n状态：${config.pmBot.autoReplyEnabled ? '开' : '关'}\n内容：${escapeHtml(config.pmBot.autoReplyText || '（未设置）')}\n删除时间：发送后 ${Number(config.pmBot.autoReplyDeleteSec ?? 5)} 秒\n回复间隔：${Number(config.pmBot.autoReplyCooldownMinutes || 0) === 0 ? '每条都回' : `${Number(config.pmBot.autoReplyCooldownMinutes)} 分钟`}`;
