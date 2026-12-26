@@ -3041,7 +3041,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       text = `🛡️ <b>验证设置</b>\n\n模式：${escapeHtml(config.pmBot.verificationMode || 'emoji')}\n免验证时间：${mins} 分钟（对方发消息刷新，间隔超过则重新验证）\n学习模式：${config.pmBot.smartFilter?.aiLearning !== false ? '开' : '关'}\n验证超时：${Number(config.pmBot.verifyTimeoutMinutes ?? 3)} 分钟\n最多失败：${Number(config.pmBot.maxVerifyFailures ?? 3)} 次`;
       const modeBtn = (label, mode) => ({ text: (config.pmBot.verificationMode === mode ? '✅ ' : '') + label, callback_data: `adm:set:mode:${mode}` });
       markup = { inline_keyboard: [
-        [{ text: '⏱ 改分钟数', callback_data: 'adm:set:verify' }, { text: '🧠 学习开关', callback_data: 'adm:toggle:ai' }],
+        [{ text: '⏱ 免验证分钟', callback_data: 'adm:set:verify' }, { text: '🧠 学习开关', callback_data: 'adm:toggle:ai' }],
         [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
         [modeBtn('😀 表情', 'emoji'), modeBtn('❓ 问答', 'quiz'), modeBtn('🎨 贴纸', 'sticker_quiz')],
         [modeBtn('🔢 图片数字', 'image_code'), modeBtn('🧩 曲线拖动', 'curve_drag'), modeBtn('🚫 关闭', 'off')],
