@@ -3009,7 +3009,9 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       let logsText = '';
       try {
         const rows = await env.DB.prepare('SELECT uid, name, username, reason, detail, preview FROM blocked_logs ORDER BY created_at DESC LIMIT 20').all();
-        logsText = (rows.results || []).filter((r) => ids.includes(String(r.uid))).map((r) => `\n\n👤 ${escapeHtml(r.name || r.uid)}${r.username ? ` @${escapeHtml(r.username)}` : ''} (<code>${escapeHtml(r.uid)}</code>)\n原因：${escapeHtml(r.reason || '')}${r.detail ? `（${escapeHtml(r.detail)}）` : ''}\n内容：${escapeHtml(String(r.preview || '').slice(0, 300))}`).join('');
+        const byUid = {};
+        for (const r of rows.results || []) if (!byUid[r.uid]) byUid[r.uid] = r;
+        logsText = ids.map((i) => { const r = byUid[i]; return r ? `\n\n👤 ${escapeHtml(r.name || r.uid)}${r.username ? ` @${escapeHtml(r.username)}` : ''} (<code>${escapeHtml(r.uid)}</code>)\n原因：${escapeHtml(r.reason || '')}${r.detail ? `（${escapeHtml(r.detail)}）` : ''}\n内容：${escapeHtml(String(r.preview || '').slice(0, 300))}` : `\n\n👤 (<code>${escapeHtml(i)}</code>)\n内容：无记录（验证超时或手动封禁）`; }).join('');
       } catch {}
       text = `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${ids.length ? ids.map((i) => `<code>${escapeHtml(i)}</code>`).join('\n') : '暂无'}${logsText ? `\n\n📝 <b>最近拦截记录</b>${logsText}` : ''}`;
       markup = { inline_keyboard: [
