@@ -3038,10 +3038,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       markup = { inline_keyboard: [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }]] };
     } else if (data === 'adm:verify') {
       const mins = Math.round(Number(config.pmBot.verifiedDays || 30) * 1440);
-      text = `🛡️ <b>验证设置</b>\n\n模式：${escapeHtml(config.pmBot.verificationMode || 'emoji')}\n免验证时间：${mins} 分钟（对方发消息刷新，间隔超过则重新验证）\n学习模式：${config.pmBot.smartFilter?.aiLearning !== false ? '开' : '关'}`;
+      text = `🛡️ <b>验证设置</b>\n\n模式：${escapeHtml(config.pmBot.verificationMode || 'emoji')}\n免验证时间：${mins} 分钟（对方发消息刷新，间隔超过则重新验证）\n学习模式：${config.pmBot.smartFilter?.aiLearning !== false ? '开' : '关'}\n验证超时：${Number(config.pmBot.verifyTimeoutMinutes ?? 3)} 分钟\n最多失败：${Number(config.pmBot.maxVerifyFailures ?? 3)} 次`;
       const modeBtn = (label, mode) => ({ text: (config.pmBot.verificationMode === mode ? '✅ ' : '') + label, callback_data: `adm:set:mode:${mode}` });
       markup = { inline_keyboard: [
         [{ text: '⏱ 改分钟数', callback_data: 'adm:set:verify' }, { text: '🧠 学习开关', callback_data: 'adm:toggle:ai' }],
+        [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
         [modeBtn('😀 表情', 'emoji'), modeBtn('❓ 问答', 'quiz'), modeBtn('🎨 贴纸', 'sticker_quiz')],
         [modeBtn('🔢 图片数字', 'image_code'), modeBtn('🧩 曲线拖动', 'curve_drag'), modeBtn('🚫 关闭', 'off')],
       ] };
@@ -3062,10 +3063,9 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       ] };
     } else if (data === 'adm:more') {
       const pm = config.pmBot;
-      text = `⚙️ <b>更多设置</b>\n\n验证超时：${Number(pm.verifyTimeoutMinutes ?? 3)} 分钟\n验证最多失败：${Number(pm.maxVerifyFailures ?? 3)} 次\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}\n机器人简介：${escapeHtml(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`;
+      text = `⚙️ <b>更多设置</b>\n\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}\n机器人简介：${escapeHtml(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`;
       const tgl = (label, key, def=true) => ({ text: `${(pm[key] === undefined ? def : pm[key]) ? '✅' : '⬜'} ${label}`, callback_data: `adm:toggle:cfg:${key}` });
       markup = { inline_keyboard: [
-        [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
         [{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }],
         [{ text: '⬅️ 返回', callback_data: 'adm:home' }],
       ] };
