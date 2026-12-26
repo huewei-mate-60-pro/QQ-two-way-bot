@@ -2912,8 +2912,13 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
     await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
     const chatId = cq.message?.chat?.id;
     if (data === 'adm:home') {
-      await handlePrivatePanelCommand(env, requestOrigin, { chat: { id: chatId }, from: cq.from }, config, { isStart: true });
-      if (cq.message?.message_id) await tgCall(env, 'deleteMessage', { chat_id: chatId, message_id: cq.message.message_id }).catch(() => {});
+      const rows = [
+        [{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '👥 访客统计', callback_data: 'adm:stats' }],
+        [{ text: '🔤 屏蔽词', callback_data: 'adm:keywords' }, { text: '🛡️ 验证设置', callback_data: 'adm:verify' }],
+        [{ text: '👋 欢迎语', callback_data: 'adm:welcome' }, { text: '💬 自动回复', callback_data: 'adm:autoreply' }],
+        [{ text: '⚙️ 更多设置', callback_data: 'adm:more' }],
+      ];
+      await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text: '🏠 <b>你好，管理员！</b>\n点击下方按钮进入对应功能。', parse_mode: 'HTML', reply_markup: { inline_keyboard: rows } }).catch(() => {});
       return;
     }
     if (data.startsWith('adm:block:')) {
@@ -3017,14 +3022,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         }
         reply = prompts[action] || '✏️ 请发送内容';
       }
-      const sentSub = await tgCall(env, 'sendMessage', { chat_id: chatId, text: reply }).catch(() => null);
-      if (data.startsWith('adm:set:') && sentSub?.result?.message_id) {
+      const sentSub = await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => null);
+      if (data.startsWith('adm:set:') && cq.message?.message_id) {
         const cur = await safeGetJSON(env.TOPIC_MAP, `adm_input:${cq.from.id}`, null).catch(() => null);
-        if (cur) await safePutJSON(env.TOPIC_MAP, `adm_input:${cq.from.id}`, { ...cur, promptMsgId: sentSub.result.message_id }, { expirationTtl: 600 }).catch(() => {});
-        if (env.DB) await env.DB.prepare('UPDATE adm_input SET prompt_msg_id = ? WHERE uid = ?').bind(sentSub.result.message_id, String(cq.from.id)).run().catch(() => {});
-      }
-      if (sentSub?.result?.message_id) {
-        await d1Index(env, 'INSERT INTO delmsg VALUES (?,?,?)', [Number(chatId), Number(sentSub.result.message_id), Date.now() + 30000]);
+        if (cur) await safePutJSON(env.TOPIC_MAP, `adm_input:${cq.from.id}`, { ...cur, promptMsgId: cq.message.message_id }, { expirationTtl: 600 }).catch(() => {});
+        if (env.DB) await env.DB.prepare('UPDATE adm_input SET prompt_msg_id = ? WHERE uid = ?').bind(cq.message.message_id, String(cq.from.id)).run().catch(() => {});
       }
       return;
     }
@@ -3085,10 +3087,10 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       }
       text = `👥 <b>访客统计</b>\n\n点了 /start 的人：${starterIds.length} 人\n\n${names.length ? names.join('\n') : '暂无'}`;
     }
-    const sentAdm = await tgCall(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) }).catch(() => null);
-    if (sentAdm?.result?.message_id) {
-      await d1Index(env, 'INSERT INTO delmsg VALUES (?,?,?)', [Number(chatId), Number(sentAdm.result.message_id), Date.now() + 30000]);
-    }
+    if (!markup) markup = { inline_keyboard: [] };
+    if (!markup.inline_keyboard.some((r) => r.some((b) => b.callback_data === 'adm:home'))) markup.inline_keyboard.push([{ text: '⬅️ 返回', callback_data: 'adm:home' }]);
+    const edited = await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text, parse_mode: 'HTML', reply_markup: markup }).catch(() => null);
+    if (!edited?.ok) await tgCall(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: markup }).catch(() => null);
     return;
   }
 
