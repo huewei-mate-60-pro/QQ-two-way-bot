@@ -2670,6 +2670,10 @@ async function handleOwnerDmReply(env, requestOrigin, msg, config, parsed) {
         if (admInput === 'retention') cfg.pmBot.chatRetentionDays = n;
         reply = `✅ 已保存：${n}`;
       }
+    } else if (admInput === 'botdesc') {
+      cfg.pmBot.botDescriptionText = val;
+      await tgCall(env, 'setMyDescription', { description: val.slice(0, 512) }).catch(() => {});
+      reply = '✅ 机器人简介已更新';
     } else if (admInput === 'welcomeimg') {
       cfg.pmBot.welcomeImageUrl = val;
     } else if (admInput === 'verify') {
@@ -2996,6 +3000,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
           cooldown: '✏️ 发冷却分钟（数字）',
           retention: '✏️ 发聊天记录保留天数（数字，0=不清理）',
           welcomeimg: '✏️ 发欢迎图链接（URL）',
+          botdesc: '✏️ 发机器人简介（资料页它能做什么那里）',
           verify: '✏️ 发免验证分钟数（数字）',
           unban: '✏️ 发要解除封禁的访客 ID（数字）',
         };
@@ -3052,11 +3057,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       ] };
     } else if (data === 'adm:more') {
       const pm = config.pmBot;
-      text = `⚙️ <b>更多设置</b>\n\n验证超时：${Number(pm.verifyTimeoutMinutes ?? 3)} 分钟\n验证最多失败：${Number(pm.maxVerifyFailures ?? 3)} 次\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}`;
+      text = `⚙️ <b>更多设置</b>\n\n验证超时：${Number(pm.verifyTimeoutMinutes ?? 3)} 分钟\n验证最多失败：${Number(pm.maxVerifyFailures ?? 3)} 次\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}\n机器人简介：${escapeHtml(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`;
       const tgl = (label, key, def=true) => ({ text: `${(pm[key] === undefined ? def : pm[key]) ? '✅' : '⬜'} ${label}`, callback_data: `adm:toggle:cfg:${key}` });
       markup = { inline_keyboard: [
         [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
-        [tgl('同步机器人简介', 'syncBotDescription')],
+        [{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }],
         [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }],
       ] };
     } else if (data === 'adm:autoreply') {
@@ -4884,7 +4889,7 @@ export async function syncTelegramBotSurface(env, requestOrigin, config = null, 
 
   // 2. Sync pre-Start empty-chat greeting ("What can this bot do?")
   if (cfg.pmBot?.syncBotDescription !== false) {
-    const desc = String(cfg.pmBot?.welcomeText || '').trim().slice(0, 512);
+    const desc = String(cfg.pmBot?.botDescriptionText ?? cfg.pmBot?.welcomeText ?? '').trim().slice(0, 512);
     results.description = await tgCall(env, 'setMyDescription', { description: desc }).catch((e) => ({
       error: e.message,
     }));
