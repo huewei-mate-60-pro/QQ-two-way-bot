@@ -3056,7 +3056,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       const tgl = (label, key, def=true) => ({ text: `${(pm[key] === undefined ? def : pm[key]) ? '✅' : '⬜'} ${label}`, callback_data: `adm:toggle:cfg:${key}` });
       markup = { inline_keyboard: [
         [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
-        [tgl('蜜罐陷阱', 'enableHoneypot'), tgl('CAS 黑名单检查', 'enableCasCheck')],
+        [tgl('CAS 黑名单检查', 'enableCasCheck')],
         [tgl('拦截未验证媒体', 'blockUnverifiedMedia', false), tgl('同步机器人简介', 'syncBotDescription')],
         [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }],
       ] };
