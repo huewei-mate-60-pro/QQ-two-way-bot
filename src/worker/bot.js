@@ -3006,7 +3006,12 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
     } else if (data === 'adm:banned') {
       const list = await env.TOPIC_MAP.list({ prefix: 'banned:', limit: 100 }).catch(() => null);
       const ids = (list?.keys || []).map((k) => k.name.replace('banned:', ''));
-      text = `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${ids.length ? ids.map((i) => `<code>${escapeHtml(i)}</code>`).join('\n') : '暂无'}`;
+      let logsText = '';
+      try {
+        const rows = await env.DB.prepare('SELECT uid, name, username, reason, detail, preview FROM blocked_logs ORDER BY created_at DESC LIMIT 20').all();
+        logsText = (rows.results || []).map((r) => `\n\n👤 ${escapeHtml(r.name || r.uid)}${r.username ? ` @${escapeHtml(r.username)}` : ''} (<code>${escapeHtml(r.uid)}</code>)\n原因：${escapeHtml(r.reason || '')}${r.detail ? `（${escapeHtml(r.detail)}）` : ''}\n内容：${escapeHtml(String(r.preview || '').slice(0, 300))}`).join('');
+      } catch {}
+      text = `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${ids.length ? ids.map((i) => `<code>${escapeHtml(i)}</code>`).join('\n') : '暂无'}${logsText ? `\n\n📝 <b>最近拦截记录</b>${logsText}` : ''}`;
       markup = { inline_keyboard: [
         ...ids.slice(0, 20).map((i) => [{ text: `🔓 解封 ${i}`, callback_data: `adm:unban:${i}` }]),
         [{ text: '🔓 输入 ID 解封', callback_data: 'adm:set:unban' }],
