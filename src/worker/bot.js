@@ -3029,8 +3029,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       text = `🔤 <b>屏蔽词</b>\n\n${escapeHtml(config.pmBot.blockedKeywords || '（未设置）')}\n\n另：纯字母或单个数字消息也会被屏蔽。`;
       markup = { inline_keyboard: [[{ text: '➕ 添加', callback_data: 'adm:set:addkw' }, { text: '➖ 删除', callback_data: 'adm:set:delkw' }]] };
     } else if (data === 'adm:welcome') {
-      text = `👋 <b>当前欢迎语</b>\n\n${escapeHtml(config.pmBot.welcomeText || '（未设置）')}`;
-      markup = { inline_keyboard: [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }]] };
+      text = `👋 <b>当前欢迎语</b>\n\n${escapeHtml(config.pmBot.welcomeText || '（未设置）')}\n\n🖼 欢迎图：${escapeHtml(config.pmBot.welcomeImageUrl || '（未设置）')}`;
+      markup = { inline_keyboard: [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }]] };
     } else if (data === 'adm:verify') {
       const mins = Math.round(Number(config.pmBot.verifiedDays || 30) * 1440);
       text = `🛡️ <b>验证设置</b>\n\n模式：${escapeHtml(config.pmBot.verificationMode || 'emoji')}\n免验证时间：${mins} 分钟（对方发消息刷新，间隔超过则重新验证）\n学习模式：${config.pmBot.smartFilter?.aiLearning !== false ? '开' : '关'}`;
@@ -3062,7 +3062,6 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       markup = { inline_keyboard: [
         [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
         [{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }],
-        [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }],
       ] };
     } else if (data === 'adm:autoreply') {
       text = `💬 <b>自动回复</b>\n\n状态：${config.pmBot.autoReplyEnabled ? '开' : '关'}\n内容：${escapeHtml(config.pmBot.autoReplyText || '（未设置）')}\n删除时间：发送后 ${Number(config.pmBot.autoReplyDeleteSec ?? 5)} 秒\n回复间隔：${Number(config.pmBot.autoReplyCooldownMinutes || 0) === 0 ? '每条都回' : `${Number(config.pmBot.autoReplyCooldownMinutes)} 分钟`}`;
