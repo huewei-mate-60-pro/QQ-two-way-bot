@@ -2191,7 +2191,7 @@ async function startVerificationChallenge(env, requestOrigin, msg, config, risk 
 
   const baseState = {
     startMessageId: msg.message_id,
-    expiresAt: Date.now() + 180000,
+    expiresAt: Date.now() + Math.max(1, Number(config.pmBot.verifyTimeoutMinutes ?? 3)) * 60000,
     mode,
     userId: uid,
     failures: carriedFailures,
@@ -2365,6 +2365,9 @@ async function handlePrivatePanelCommand(
       [
         { text: '👋 欢迎语', callback_data: 'adm:welcome' },
         { text: '💬 自动回复', callback_data: 'adm:autoreply' },
+      ],
+      [
+        { text: '⚙️ 更多设置', callback_data: 'adm:more' },
       ]
     );
   }
@@ -2657,6 +2660,18 @@ async function handleOwnerDmReply(env, requestOrigin, msg, config, parsed) {
       if (!Number.isFinite(n) || n < 0) reply = '⚠️ 请输入大于等于 0 的数字';
       else if (admInput === 'ardel') { cfg.pmBot.autoReplyDeleteSec = n; reply = `✅ 自动回复删除时间已改为 ${n} 秒`; }
       else { cfg.pmBot.autoReplyCooldownMinutes = n; reply = n === 0 ? '✅ 自动回复改为每条都回' : `✅ 自动回复间隔已改为 ${n} 分钟`; }
+    } else if (['vtimeout','maxfail','cooldown','retention'].includes(admInput)) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0) reply = '⚠️ 请输入大于等于 0 的数字';
+      else {
+        if (admInput === 'vtimeout') cfg.pmBot.verifyTimeoutMinutes = n;
+        if (admInput === 'maxfail') cfg.pmBot.maxVerifyFailures = n;
+        if (admInput === 'cooldown') cfg.pmBot.cooldownMinutes = n;
+        if (admInput === 'retention') cfg.pmBot.chatRetentionDays = n;
+        reply = `✅ 已保存：${n}`;
+      }
+    } else if (admInput === 'welcomeimg') {
+      cfg.pmBot.welcomeImageUrl = val;
     } else if (admInput === 'verify') {
       const mins = Number(val);
       if (!Number.isFinite(mins) || mins < 1) reply = '⚠️ 请输入大于 0 的分钟数';
@@ -2952,6 +2967,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         cfg.pmBot.autoReplyEnabled = !cfg.pmBot.autoReplyEnabled;
         await savePanelConfig(env, cfg).catch(() => {});
         reply = `💬 自动回复已${cfg.pmBot.autoReplyEnabled ? '开启' : '关闭'}`;
+      } else if (data.startsWith('adm:toggle:cfg:')) {
+        const key = data.slice('adm:toggle:cfg:'.length);
+        cfg.pmBot[key] = cfg.pmBot[key] === false ? true : false;
+        await savePanelConfig(env, cfg).catch(() => {});
+        reply = `⚙️ ${key} 已${cfg.pmBot[key] ? '开启' : '关闭'}`;
       } else if (data === 'adm:toggle:ai') {
         cfg.pmBot.smartFilter = cfg.pmBot.smartFilter || {};
         cfg.pmBot.smartFilter.aiLearning = cfg.pmBot.smartFilter.aiLearning === false;
@@ -2971,6 +2991,11 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
           autoreply: '✏️ 发新的自动回复内容',
           ardel: '✏️ 发自动回复删除秒数（数字，0=立马删）',
           arcd: '✏️ 发自动回复间隔分钟（数字，0=每条都回）',
+          vtimeout: '✏️ 发验证超时分钟（数字，超时未验证封禁）',
+          maxfail: '✏️ 发验证最多失败次数（数字）',
+          cooldown: '✏️ 发冷却分钟（数字）',
+          retention: '✏️ 发聊天记录保留天数（数字，0=不清理）',
+          welcomeimg: '✏️ 发欢迎图链接（URL）',
           verify: '✏️ 发免验证分钟数（数字）',
           unban: '✏️ 发要解除封禁的访客 ID（数字）',
         };
@@ -3024,6 +3049,17 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       markup = { inline_keyboard: [
         ...ids.slice(0, 20).map((i) => [{ text: `🔓 解封 ${i}`, callback_data: `adm:unban:${i}` }]),
         [{ text: '🔓 输入 ID 解封', callback_data: 'adm:set:unban' }],
+      ] };
+    } else if (data === 'adm:more') {
+      const pm = config.pmBot;
+      text = `⚙️ <b>更多设置</b>\n\n验证超时：${Number(pm.verifyTimeoutMinutes ?? 3)} 分钟\n验证最多失败：${Number(pm.maxVerifyFailures ?? 3)} 次\n冷却：${Number(pm.cooldownMinutes ?? 10)} 分钟\n记录保留：${Number(pm.chatRetentionDays ?? 0)} 天\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}`;
+      const tgl = (label, key, def=true) => ({ text: `${(pm[key] === undefined ? def : pm[key]) ? '✅' : '⬜'} ${label}`, callback_data: `adm:toggle:cfg:${key}` });
+      markup = { inline_keyboard: [
+        [{ text: '⏱ 验证超时分钟', callback_data: 'adm:set:vtimeout' }, { text: '🔢 最多失败次数', callback_data: 'adm:set:maxfail' }],
+        [{ text: '⏱ 冷却分钟', callback_data: 'adm:set:cooldown' }, { text: '🗂 记录保留天数', callback_data: 'adm:set:retention' }],
+        [tgl('蜜罐陷阱', 'enableHoneypot'), tgl('CAS 黑名单检查', 'enableCasCheck')],
+        [tgl('拦截未验证媒体', 'blockUnverifiedMedia', false), tgl('同步机器人简介', 'syncBotDescription')],
+        [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }],
       ] };
     } else if (data === 'adm:autoreply') {
       text = `💬 <b>自动回复</b>\n\n状态：${config.pmBot.autoReplyEnabled ? '开' : '关'}\n内容：${escapeHtml(config.pmBot.autoReplyText || '（未设置）')}\n删除时间：发送后 ${Number(config.pmBot.autoReplyDeleteSec ?? 5)} 秒\n回复间隔：${Number(config.pmBot.autoReplyCooldownMinutes || 0) === 0 ? '每条都回' : `${Number(config.pmBot.autoReplyCooldownMinutes)} 分钟`}`;
