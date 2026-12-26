@@ -2931,7 +2931,6 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       const target = data.slice('adm:unban:'.length);
       await env.TOPIC_MAP.delete(`banned:${target}`).catch(() => {});
       const sentUnban = await tgCall(env, 'sendMessage', { chat_id: chatId, text: `✅ 已解除封禁 ${target}` }).catch(() => null);
-      await new Promise((r) => setTimeout(r, 3000));
       if (sentUnban?.result?.message_id) {
         await tgCall(env, 'deleteMessage', { chat_id: chatId, message_id: sentUnban.result.message_id }).catch(() => {});
       }
