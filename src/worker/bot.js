@@ -2014,6 +2014,7 @@ async function handleDigitCaptchaSubmission(env, requestOrigin, msg, config, ver
   };
   await safePutJSON(env.TOPIC_MAP, `chal:${verifyId}`, nextState, { expirationTtl: DIGIT_CAPTCHA_TTL_SEC });
   await env.TOPIC_MAP.put(`user_challenge:${uid}`, verifyId, { expirationTtl: DIGIT_CAPTCHA_TTL_SEC });
+    await d1Index(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', [verifyId, String(uid), Number(baseState.expiresAt || Date.now() + 180000)]);
 }
 
 async function startVerificationChallenge(env, requestOrigin, msg, config, risk = null, options = {}) {
@@ -2240,6 +2241,7 @@ async function startVerificationChallenge(env, requestOrigin, msg, config, risk 
     }
     await safePutJSON(env.TOPIC_MAP, `chal:${verifyId}`, baseState, { expirationTtl: 240 });
     await env.TOPIC_MAP.put(`user_challenge:${uid}`, verifyId, { expirationTtl: 240 });
+    await d1Index(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', [verifyId, String(uid), Number(baseState.expiresAt || Date.now() + 180000)]);
     return;
   }
 
@@ -2259,6 +2261,7 @@ async function startVerificationChallenge(env, requestOrigin, msg, config, risk 
       baseState.challengeMessageId = sentPhoto?.result?.message_id || null;
       await safePutJSON(env.TOPIC_MAP, `chal:${verifyId}`, baseState, { expirationTtl: DIGIT_CAPTCHA_TTL_SEC });
       await env.TOPIC_MAP.put(`user_challenge:${uid}`, verifyId, { expirationTtl: DIGIT_CAPTCHA_TTL_SEC });
+    await d1Index(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', [verifyId, String(uid), Number(baseState.expiresAt || Date.now() + 180000)]);
       return;
     } catch {
       // Gracefully fall back to zero-latency Emoji mode if sendPhoto fails transiently
@@ -2299,6 +2302,7 @@ async function startVerificationChallenge(env, requestOrigin, msg, config, risk 
         baseState.challengeMessageId = sentChal?.result?.message_id || null;
         await safePutJSON(env.TOPIC_MAP, `chal:${verifyId}`, baseState, { expirationTtl: 240 });
         await env.TOPIC_MAP.put(`user_challenge:${uid}`, verifyId, { expirationTtl: 240 });
+    await d1Index(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', [verifyId, String(uid), Number(baseState.expiresAt || Date.now() + 180000)]);
         return;
       }
     }
@@ -2332,6 +2336,7 @@ async function startVerificationChallenge(env, requestOrigin, msg, config, risk 
   baseState.challengeMessageId = sentInline?.result?.message_id || null;
   await safePutJSON(env.TOPIC_MAP, `chal:${verifyId}`, baseState, { expirationTtl: 240 });
   await env.TOPIC_MAP.put(`user_challenge:${uid}`, verifyId, { expirationTtl: 240 });
+    await d1Index(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', [verifyId, String(uid), Number(baseState.expiresAt || Date.now() + 180000)]);
 }
 
 async function handlePrivatePanelCommand(
@@ -2901,7 +2906,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         text: word ? `🚫 已加入屏蔽池并封禁该访客：${word}` : '🚫 已封禁该访客（无文本可加入屏蔽池）',
       }).catch(() => null);
       if (sentBlock?.result?.message_id) {
-        await safePutJSON(env.TOPIC_MAP, `delmsg:${chatId}:${sentBlock.result.message_id}`, { at: Date.now() + 30000 }, { expirationTtl: 3600 }).catch(() => {});
+        await d1Index(env, 'INSERT INTO delmsg VALUES (?,?,?)', [Number(chatId), Number(sentBlock.result.message_id), Date.now() + 30000]);
       }
       return;
     }
@@ -2978,7 +2983,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         if (env.DB) await env.DB.prepare('UPDATE adm_input SET prompt_msg_id = ? WHERE uid = ?').bind(sentSub.result.message_id, String(cq.from.id)).run().catch(() => {});
       }
       if (sentSub?.result?.message_id) {
-        await safePutJSON(env.TOPIC_MAP, `delmsg:${chatId}:${sentSub.result.message_id}`, { at: Date.now() + 30000 }, { expirationTtl: 3600 }).catch(() => {});
+        await d1Index(env, 'INSERT INTO delmsg VALUES (?,?,?)', [Number(chatId), Number(sentSub.result.message_id), Date.now() + 30000]);
       }
       return;
     }
@@ -3025,7 +3030,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
     }
     const sentAdm = await tgCall(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) }).catch(() => null);
     if (sentAdm?.result?.message_id) {
-      await safePutJSON(env.TOPIC_MAP, `delmsg:${chatId}:${sentAdm.result.message_id}`, { at: Date.now() + 30000 }, { expirationTtl: 3600 }).catch(() => {});
+      await d1Index(env, 'INSERT INTO delmsg VALUES (?,?,?)', [Number(chatId), Number(sentAdm.result.message_id), Date.now() + 30000]);
     }
     return;
   }
@@ -3855,20 +3860,17 @@ export async function handleMessageReaction(env, reaction) {
   }
 }
 
+
+async function d1Index(env, sql, binds) {
+  if (!env.DB) return;
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS delmsg (chat_id INTEGER, msg_id INTEGER, at INTEGER)').run();
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS chal_index (verify_id TEXT PRIMARY KEY, user_id TEXT, expires_at INTEGER)').run();
+    await env.DB.prepare(sql).bind(...binds).run();
+  } catch {}
+}
+
 export async function handleTelegramUpdate(update, env, requestOrigin) {
-  // Sweep due auto-deletions (verification-passed 10s, admin menu 90s)
-  if (env.TOPIC_MAP) {
-    env.TOPIC_MAP.list({ prefix: 'delmsg:', limit: 50 }).then(async (list) => {
-      for (const k of list?.keys || []) {
-        const v = await safeGetJSON(env.TOPIC_MAP, k.name, null).catch(() => null);
-        if (v && Number(v.at) <= Date.now()) {
-          const [, chatId, msgId] = k.name.split(':');
-          const delRes = await tgCall(env, 'deleteMessage', { chat_id: Number(chatId), message_id: Number(msgId) }).catch(() => null);
-          if (delRes?.ok !== false) await env.TOPIC_MAP.delete(k.name).catch(() => {});
-        }
-      }
-    }).catch(() => {});
-  }
   if (update.message_reaction) {
     await handleMessageReaction(env, update.message_reaction);
     return;
@@ -4388,7 +4390,7 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
       if (parsed.cmd === 'start') {
         if (!isAdmin) safePutJSON(env.TOPIC_MAP, `startuser:${uid}`, { name: msg.from.first_name || '', username: msg.from.username || '', at: Date.now() }, {}).catch(() => {});
         // Auto-delete the /start command message itself after 5s
-        if (!isAdmin) safePutJSON(env.TOPIC_MAP, `delmsg:${msg.chat.id}:${msg.message_id}`, { at: Date.now() + 5000 }, { expirationTtl: 3600 }).catch(() => {});
+        if (!isAdmin) d1Index(env, 'INSERT INTO delmsg VALUES (?,?,?)', [Number(msg.chat.id), Number(msg.message_id), Date.now() + 5000]);
         if (inboxMode === 'dm' && uid === getOwnerChatId(env)) {
           await clearOwnerUnreachable(env);
         }

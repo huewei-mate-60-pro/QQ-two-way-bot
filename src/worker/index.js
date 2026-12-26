@@ -525,30 +525,33 @@ export default {
     const tasks = [
       // Auto-delete admin menu responses after 90 seconds
       (async () => {
-        if (!env.TOPIC_MAP) return;
-        const list = await env.TOPIC_MAP.list({ prefix: 'delmsg:', limit: 100 }).catch(() => null);
-        for (const k of list?.keys || []) {
-          const v = await safeGetJSON(env.TOPIC_MAP, k.name, null).catch(() => null);
-          if (v && Number(v.at) <= scheduledTime) {
-            const [, chatId, msgId] = k.name.split(':');
-            const delRes = await tgCall(env, 'deleteMessage', { chat_id: Number(chatId), message_id: Number(msgId) }).catch(() => null);
-            if (delRes?.ok !== false) await env.TOPIC_MAP.delete(k.name).catch(() => {});
+        if (!env.DB) return;
+        try {
+          await env.DB.prepare('CREATE TABLE IF NOT EXISTS delmsg (chat_id INTEGER, msg_id INTEGER, at INTEGER)').run();
+          const rows = await env.DB.prepare('SELECT rowid, chat_id, msg_id FROM delmsg WHERE at <= ? LIMIT 100').bind(scheduledTime).all();
+          for (const r of rows.results || []) {
+            const delRes = await tgCall(env, 'deleteMessage', { chat_id: Number(r.chat_id), message_id: Number(r.msg_id) }).catch(() => null);
+            if (delRes?.ok !== false) await env.DB.prepare('DELETE FROM delmsg WHERE rowid = ?').bind(r.rowid).run().catch(() => {});
           }
-        }
+        } catch {}
       })(),
       // Verification not completed within 3 minutes -> ban
       (async () => {
-        if (!env.TOPIC_MAP) return;
-        const list = await env.TOPIC_MAP.list({ prefix: 'chal:', limit: 100 }).catch(() => null);
-        for (const k of list?.keys || []) {
-          const v = await safeGetJSON(env.TOPIC_MAP, k.name, null).catch(() => null);
-          if (v?.expiresAt && Number(v.expiresAt) <= scheduledTime && v.userId) {
-            await env.TOPIC_MAP.put(`banned:${v.userId}`, '1').catch(() => {});
-            await tgCall(env, 'sendMessage', { chat_id: Number(v.userId), text: '🚫 验证超时，已封禁' }).catch(() => {});
-            await env.TOPIC_MAP.delete(k.name).catch(() => {});
-            await env.TOPIC_MAP.delete(`user_challenge:${v.userId}`).catch(() => {});
+        if (!env.DB || !env.TOPIC_MAP) return;
+        try {
+          await env.DB.prepare('CREATE TABLE IF NOT EXISTS chal_index (verify_id TEXT PRIMARY KEY, user_id TEXT, expires_at INTEGER)').run();
+          const rows = await env.DB.prepare('SELECT verify_id, user_id FROM chal_index WHERE expires_at <= ? LIMIT 100').bind(scheduledTime).all();
+          for (const r of rows.results || []) {
+            const v = await safeGetJSON(env.TOPIC_MAP, `chal:${r.verify_id}`, null).catch(() => null);
+            if (v && v.userId) {
+              await env.TOPIC_MAP.put(`banned:${v.userId}`, '1').catch(() => {});
+              await tgCall(env, 'sendMessage', { chat_id: Number(v.userId), text: '🚫 验证超时，已封禁' }).catch(() => {});
+              await env.TOPIC_MAP.delete(`chal:${r.verify_id}`).catch(() => {});
+              await env.TOPIC_MAP.delete(`user_challenge:${v.userId}`).catch(() => {});
+            }
+            await env.DB.prepare('DELETE FROM chal_index WHERE verify_id = ?').bind(r.verify_id).run().catch(() => {});
           }
-        }
+        } catch {}
       })(),
       runProbeAlerts(env, scheduledTime).catch((err) => {
         console.error('Probe alerts cron error:', err);
