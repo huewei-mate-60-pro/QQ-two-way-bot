@@ -1003,9 +1003,9 @@ async function processVisitorMessage(env, requestOrigin, msg, config = null) {
   if (autoText && msg.from?.id) {
     const uid = String(msg.from.id);
     const cdKey = `autoreply_cd:${uid}`;
-    const inCooldown = env.TOPIC_MAP ? await env.TOPIC_MAP.get(cdKey) : null;
+    const inCooldown = null;
     if (!inCooldown) {
-      const cdMinutes = Math.min(Math.max(Number(pmBot.autoReplyCooldownMinutes ?? 30), 0), 1440);
+      const cdMinutes = 0; // every message gets auto-reply
       if (env.TOPIC_MAP && cdMinutes > 0) {
         await env.TOPIC_MAP.put(cdKey, '1', { expirationTtl: cdMinutes * 60 });
       }
