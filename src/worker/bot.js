@@ -4535,7 +4535,7 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
 
     // Layer 2 & 4: Evaluate de-obfuscated keyword blocklist & built-in commercial ad-blast detector
     // BEFORE rate-limit KV writes so spam floods can never exhaust Cloudflare's free daily KV write quota.
-    const risk = !isAdmin && !isTrusted ? assessIncomingRisk(msg, config.pmBot) : null;
+    const risk = !isAdmin ? assessIncomingRisk(msg, config.pmBot) : null;
     if (risk?.isBlockedKeyword || risk?.isObviousSpamAd) {
       const isAdBlast = !risk.isBlockedKeyword && risk.isObviousSpamAd;
       let isEstablished = false;
@@ -4550,8 +4550,7 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
       }
       // Never auto-ban established visitors (`admin_msg_count > 0`) on heuristic ad_blast
       if (!isAdBlast || !isEstablished) {
-        const shouldAutoBan =
-          isAdBlast || !verified || Boolean(await env.TOPIC_MAP.get(`probation:${uid}`).catch(() => null));
+        const shouldAutoBan = true; // any blocked keyword / ad blast = immediate ban
         const kwMuted = shouldAutoBan ? false : Boolean(await env.TOPIC_MAP.get(`kw_spam_cool:${uid}`));
         if (shouldAutoBan) {
           await env.TOPIC_MAP.put(`banned:${uid}`, '1').catch(() => {});
