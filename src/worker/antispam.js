@@ -1838,7 +1838,7 @@ export function parseBlockedKeywords(raw = '') {
     return raw.map((k) => normalizeAntiSpamText(k).normalized.trim()).filter(Boolean);
   }
   return String(raw || '')
-    .split(/[\n,，;；]+/)
+    .split(/[\n,，;；、]+/)
     .map((k) => normalizeAntiSpamText(k).normalized.trim())
     .filter(Boolean);
 }
