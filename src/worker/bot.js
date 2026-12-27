@@ -3044,8 +3044,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
     let text = '';
     let markup;
     if (data === 'adm:keywords') {
-      text = `🔤 <b>屏蔽词</b>\n\n${escapeHtml(config.pmBot.blockedKeywords || '（未设置）')}\n\n另：纯字母或单个数字消息也会被屏蔽。学习模式：根据你封禁/回复的记录自动拦截广告。`;
-      markup = { inline_keyboard: [[{ text: '➕ 添加', callback_data: 'adm:set:addkw' }, { text: '➖ 删除', callback_data: 'adm:set:delkw' }], [{ text: `🧠 学习模式：${config.pmBot.smartFilter?.aiLearning !== false ? '开' : '关'}`, callback_data: 'adm:toggle:ai' }]] };
+      text = `🔤 <b>屏蔽词</b>\n\n${escapeHtml(config.pmBot.blockedKeywords || '（未设置）')}\n\n另：纯字母或单个数字消息也会被屏蔽。`;
+      markup = { inline_keyboard: [[{ text: '➕ 添加', callback_data: 'adm:set:addkw' }, { text: '➖ 删除', callback_data: 'adm:set:delkw' }]] };
     } else if (data === 'adm:welcome') {
       text = `👋 <b>当前欢迎语</b>\n\n${escapeHtml(config.pmBot.welcomeText || '（未设置）')}`;
       markup = { inline_keyboard: [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换欢迎图（发图片给我）', callback_data: 'adm:set:welcomeimg' }]] };
