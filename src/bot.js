@@ -410,8 +410,10 @@ async function section(env, pm, chatId, msgId, name) {
       `🛡️ <b>验证设置</b>\n\n方式：${pm.verificationMode}\n免验证：${Math.round(pm.verifiedDays * 1440)} 分钟（动态）\n超时：${pm.verifyTimeoutMinutes} 分钟封禁\n最多失败：${pm.maxVerifyFailures} 次\n通过提示：${pm.verifyPassedDeleteSec ?? 60} 秒后删除（0=不删）`, rows);
   }
   if (name === 'welcome') {
-    return editPanel(env, chatId, msgId, `👋 <b>欢迎语</b>\n\n${esc(pm.welcomeText) || '（未设置）'}`,
-      [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换访客欢迎图', callback_data: 'adm:set:welcomeimg' }]]);
+    return editPanel(env, chatId, msgId,
+      `👋 <b>欢迎语</b>\n\n访客点 /start 时弹出，${pm.verifyPassedDeleteSec ?? 60} 秒后删除\n\n${esc(pm.welcomeText) || '（未设置）'}`,
+      [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换访客欢迎图', callback_data: 'adm:set:welcomeimg' }]],
+      pm.welcomeImageUrl);
   }
   if (name === 'autoreply') {
     return editPanel(env, chatId, msgId,
