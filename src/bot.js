@@ -81,6 +81,10 @@ async function scheduleDelete(env, chatId, msgId, delaySec) {
   if (env.DB) { await ensureTables(env); await d1(env, 'INSERT INTO delmsg VALUES (?,?,?)', env.BOT_TOKEN2 ? `${tagOf(env)}:${chatId}` : String(chatId), msgId, Date.now() + delaySec * 1000); }
   else await put(env, `${scopedPrefix(env, 'delmsg')}${chatId}:${msgId}`, String(Date.now() + delaySec * 1000), delaySec + 3600);
 }
+function fmtTime(ts) {
+  if (!ts) return '';
+  return new Date(Number(ts)).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+}
 async function recordBlocked(env, user, reason, preview, hit) {
   // 封禁原因存 KV（子机器人没有 D1 也能看）：双机器人 blockedlog:<tag>:<uid>，
   // 单机器人 blockedlog:<uid>，和黑名单一样按机器人分开。
@@ -408,8 +412,8 @@ async function section(env, pm, chatId, msgId, name) {
     if (env.DB && ids.length) {
       await ensureTables(env);
       const r = env.BOT_TOKEN2
-        ? await d1(env, 'SELECT uid, name, username, preview, reason, hit FROM blocked_logs WHERE tag=? ORDER BY id DESC LIMIT 200', tagOf(env))
-        : await d1(env, 'SELECT uid, name, username, preview, reason, hit FROM blocked_logs ORDER BY id DESC LIMIT 200');
+        ? await d1(env, 'SELECT uid, name, username, preview, reason, hit, created_at FROM blocked_logs WHERE tag=? ORDER BY id DESC LIMIT 200', tagOf(env))
+        : await d1(env, 'SELECT uid, name, username, preview, reason, hit, created_at FROM blocked_logs ORDER BY id DESC LIMIT 200');
       for (const row of r?.results || []) if (!logs[row.uid]) logs[row.uid] = row;
     }
     // 每人一行：id + 封禁原因 + 原文，如 触发屏蔽词: 原文（KV 记录优先，D1 旧记录兜底）
@@ -420,7 +424,7 @@ async function section(env, pm, chatId, msgId, name) {
       const head = log.reason === '违禁词' ? '触发屏蔽词' : (log.reason || '封禁');
       const who = [log.name, log.username ? `@${log.username}` : ''].filter(Boolean).join(' ');
       const preview = String(log.preview || '').slice(0, 300);
-      lines.push(`${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${preview ? `: ${esc(preview)}` : ''}`);
+      lines.push(`${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${preview ? `: ${esc(preview)}` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
     const rows = ids.slice(0, 20).map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }]);
     return editPanel(env, chatId, msgId, `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
@@ -432,7 +436,7 @@ async function section(env, pm, chatId, msgId, name) {
     const lines = [];
     for (const id of ids.slice(0, 30)) {
       const v = await getJSON(env, scopedKey(env, 'startuser', id));
-      lines.push(`${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
+      lines.push(`${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)${v?.at ? `\n🕐 /start 时间：${fmtTime(v.at)}` : ''}`);
     }
     return editPanel(env, chatId, msgId, `👥 <b>访客统计</b>\n\n点了 /start 的人：${ids.length} 人\n\n${lines.join('\n') || '暂无'}`, []);
   }
