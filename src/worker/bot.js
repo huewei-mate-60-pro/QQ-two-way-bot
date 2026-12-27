@@ -2053,7 +2053,8 @@ async function handlePrivatePanelCommand(
   const text = parts.join('\n\n');
   const replyMarkup = rows.length > 0 ? { inline_keyboard: rows } : undefined;
 
-  const welcomeImg = String(config.pmBot.welcomeImageUrl || '').trim();
+  let welcomeImg = String(config.pmBot.welcomeImageUrl || '').trim();
+  if (welcomeImg.startsWith('/')) welcomeImg = String(requestOrigin || '').replace(/\/$/, '') + welcomeImg;
   if (welcomeImg && text.length <= 950) {
     const sentPhoto = await tgCall(env, 'sendPhoto', {
       chat_id: msg.chat.id,

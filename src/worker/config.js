@@ -790,7 +790,7 @@ export const DEFAULT_CONFIG = {
     blockedKeywords: '',
     stickerChallenges: [],
     welcomeText: '你好呀 🌸 这里是我的私聊助手。\n点击下方「开始」完成简单人机验证后，即可直接发消息联系我。',
-    welcomeImageUrl: '',
+    welcomeImageUrl: '/welcome.png',
     syncBotDescription: true,
     showChatMenuButton: false,
     enableStartWelcome: false,
