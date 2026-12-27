@@ -4628,7 +4628,7 @@ export async function syncTelegramBotSurface(env, requestOrigin, config = null, 
 
   // 4. Sync bottom-left chat menu button (`个人面板` WebApp vs clean `default` command menu)
   const cleanOrigin = String(requestOrigin || '').replace(/\/$/, '');
-  const showMenuBtn = cfg.pmBot?.showChatMenuButton !== false && /^https:\/\//i.test(cleanOrigin);
+  const showMenuBtn = false;
   results.menuButton = await tgCall(env, 'setChatMenuButton', {
     menu_button: { type: 'default' },
   }).catch((e) => ({ error: e.message }));
