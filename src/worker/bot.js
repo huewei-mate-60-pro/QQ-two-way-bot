@@ -2381,7 +2381,7 @@ async function handlePrivatePanelCommand(
   const text = parts.join('\n\n');
   const replyMarkup = rows.length > 0 ? { inline_keyboard: rows } : undefined;
 
-  const welcomeImg = isStart ? String(config.pmBot.welcomeImageUrl || '').trim() : '';
+  const welcomeImg = String(config.pmBot.welcomeImageUrl || '').trim();
   if (welcomeImg && text.length <= 950) {
     const sentPhoto = await tgCall(env, 'sendPhoto', {
       chat_id: msg.chat.id,
@@ -2686,7 +2686,7 @@ async function handleOwnerDmReply(env, requestOrigin, msg, config, parsed) {
     }
     await savePanelConfig(env, cfg).catch(() => {});
     const panelId = admInputRaw?.panelMsgId || admInputRaw?.promptMsgId;
-    if (panelId) await tgCall(env, 'editMessageText', { chat_id: msg.chat.id, message_id: panelId, text: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => {});
+    if (panelId) { const e1 = await tgCall(env, 'editMessageCaption', { chat_id: msg.chat.id, message_id: panelId, caption: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => null); if (!e1?.ok) await tgCall(env, 'editMessageText', { chat_id: msg.chat.id, message_id: panelId, text: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => {}); }
     await tgCall(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id }).catch(() => {});
     return;
   }
@@ -2916,7 +2916,9 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         [{ text: '👋 欢迎语', callback_data: 'adm:welcome' }, { text: '💬 自动回复', callback_data: 'adm:autoreply' }],
         [{ text: '⚙️ 更多设置', callback_data: 'adm:more' }],
       ];
-      await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text: '🏠 <b>你好，管理员！</b>\n点击下方按钮进入对应功能。', parse_mode: 'HTML', reply_markup: { inline_keyboard: rows } }).catch(() => {});
+      const homeText = '🏠 <b>你好，管理员！</b>\n点击下方按钮进入对应功能。';
+      let he = await tgCall(env, 'editMessageCaption', { chat_id: chatId, message_id: cq.message?.message_id, caption: homeText, parse_mode: 'HTML', reply_markup: { inline_keyboard: rows } }).catch(() => null);
+      if (!he?.ok) await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text: homeText, parse_mode: 'HTML', reply_markup: { inline_keyboard: rows } }).catch(() => {});
       return;
     }
     if (data.startsWith('adm:block:')) {
@@ -3020,7 +3022,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         }
         reply = prompts[action] || '✏️ 请发送内容';
       }
-      const sentSub = await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => null);
+      let sentSub = await tgCall(env, 'editMessageCaption', { chat_id: chatId, message_id: cq.message?.message_id, caption: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => null);
+      if (!sentSub?.ok) sentSub = await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => null);
       if (data.startsWith('adm:set:') && cq.message?.message_id) {
         const cur = await safeGetJSON(env.TOPIC_MAP, `adm_input:${cq.from.id}`, null).catch(() => null);
         if (cur) await safePutJSON(env.TOPIC_MAP, `adm_input:${cq.from.id}`, { ...cur, promptMsgId: cq.message.message_id }, { expirationTtl: 600 }).catch(() => {});
@@ -3087,7 +3090,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
     }
     if (!markup) markup = { inline_keyboard: [] };
     if (!markup.inline_keyboard.some((r) => r.some((b) => b.callback_data === 'adm:home'))) markup.inline_keyboard.push([{ text: '⬅️ 返回', callback_data: 'adm:home' }]);
-    const edited = await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text, parse_mode: 'HTML', reply_markup: markup }).catch(() => null);
+    let edited = await tgCall(env, 'editMessageCaption', { chat_id: chatId, message_id: cq.message?.message_id, caption: text.slice(0, 1024), parse_mode: 'HTML', reply_markup: markup }).catch(() => null);
+    if (!edited?.ok) edited = await tgCall(env, 'editMessageText', { chat_id: chatId, message_id: cq.message?.message_id, text, parse_mode: 'HTML', reply_markup: markup }).catch(() => null);
     if (!edited?.ok) await tgCall(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: markup }).catch(() => null);
     return;
   }
