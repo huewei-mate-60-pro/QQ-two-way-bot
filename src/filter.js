@@ -46,7 +46,8 @@ function toPinyin(w) {
 // 链接 / 联系方式：返回命中的类型，没命中 null。
 // @用户名和 t.me 类在 matchBlocked 里直接封禁；这里的其余类型供新访客扣留。
 export function matchLinkContact(text) {
-  const raw = normalizeText(text);
+  // 去掉点号两边空格/中文句号：t . me、example 。 com 也算链接
+  const raw = normalizeText(text).replace(/。/g, '.').replace(/\s*\.\s*/g, '.');
   if (!raw.trim()) return null;
   if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
   if (/wa\.me\//i.test(raw)) return 'WhatsApp链接';
@@ -62,7 +63,7 @@ export function matchLinkContact(text) {
 
 // 广告检测：多族证据组合命中，避免误伤正常聊天。
 // 强短语单独命中；其余需至少两族同时出现。
-const AD_STRONG = ['色情','黄片','成人视频','成人直播','裸聊','约炮','嫖娼','卖淫','援交','一夜情','同城约','上门服务','特殊服务','少妇','嫩模','外围','包夜','出台','楼凤','茶馆','莞式','桑拿','洗浴中心','足疗','按摩店','赌博','赌球','赌马','百家乐','老虎机','轮盘','扑克王','德州扑克','棋牌','彩票','时时彩','六合彩','快三','北京赛车','幸运飞艇','毒品','冰毒','海洛因','大麻','摇头丸','K粉','麻古','罂粟','鸦片','可卡因','芬太尼','迷药','春药','壮阳药','伟哥','代收代付', '代付代收', '日量', '跑量', '刷单', '兼职日结', '日结兼职', '稳赚', '躺赚', '博彩', '赌场', '洗钱', '跑分', '四方支付', '支付通道'];
+const AD_STRONG = ['色情','黄片','成人视频','成人直播','裸聊','约炮','嫖娼','卖淫','援交','一夜情','同城约','上门服务','特殊服务','嫩模','外围','包夜','出台','楼凤','莞式','桑拿','洗浴中心','赌博','赌球','赌马','百家乐','老虎机','轮盘','扑克王','德州扑克','棋牌','彩票','时时彩','六合彩','快三','北京赛车','幸运飞艇','毒品','冰毒','海洛因','大麻','摇头丸','K粉','麻古','罂粟','鸦片','可卡因','芬太尼','迷药','春药','壮阳药','伟哥','代收代付', '代付代收', '日量', '跑量', '刷单', '兼职日结', '日结兼职', '稳赚', '躺赚', '博彩', '赌场', '洗钱', '跑分', '四方支付', '支付通道','seqing','huangpian','luoliao','yuepao','dubo','baijiale','bingdu','hailuoyin','dama','yaotouwan'];
 const AD_FAMILIES = [
   ['代收', '代付', '代充', '收付', '出款', '入款', '承兑'],
   ['客户的选择', '客户选择', '万客户', '客户', '选择我们', '行业标杆', '核心竞争力'],
@@ -92,12 +93,11 @@ export function matchAd(text) {
 // 规则：@用户名 / 群组链接直接封；整条纯字母；整条单个数字；
 // 广告组合命中；屏蔽词子串命中（抗混淆后比对）。
 export function matchBlocked(text, blockedKeywords) {
-  const raw = String(text || '').trim();
+  const raw = normalizeText(String(text || '')).trim();
   if (!raw) return null;
-  if (/@[A-Za-z0-9_]{3,}/.test(raw)) return '@用户名';
-  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
-  if (/^[A-Za-z]+$/.test(raw)) return raw;
-  if (/^[0-9]$/.test(raw)) return raw;
+  if (/@\s*[A-Za-z0-9_]{3,}/.test(raw)) return '@用户名';
+  const compact = raw.replace(/。/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
+  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(compact) || /tg:\s*\/\/join/i.test(raw)) return '群组链接';
   const ad = matchAd(raw);
   if (ad) return ad;
   const flat = squash(raw);
@@ -107,12 +107,14 @@ export function matchBlocked(text, blockedKeywords) {
     if (flat.includes(w)) return word;
     const py = toPinyin(w);
     if (py && flat.includes(py)) return word;
-    // 夹字识别：屏蔽词每个字之间可夹最多 3 个任意字符（字母/拼音/数字/汉字）
+    // 夹字识别：屏蔽词每个字之间可夹最多 6 个字母/数字（拼音拆字）；不夹汉字，免误伤正常句子
     if (w.length >= 2) {
-      const re = new RegExp([...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.{0,3}'));
+      const re = new RegExp([...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[a-z0-9]{0,6}'));
       if (re.test(flat)) return word;
     }
   }
+  if (/^[A-Za-z]+$/.test(raw)) return raw;
+  if (/^[0-9]$/.test(raw)) return raw;
   return null;
 }
 
@@ -129,8 +131,7 @@ export function messageText(msg) {
   if (msg.forward_from_chat) parts.push(msg.forward_from_chat.title, msg.forward_from_chat.username);
   if (msg.forward_from) parts.push(msg.forward_from.first_name, msg.forward_from.username);
   if (msg.forward_sender_name) parts.push(msg.forward_sender_name);
-  const quote = msg.reply_to_message;
-  if (quote) parts.push(quote.text, quote.caption);
+  // 不查引用文本：引用的是别人的话，访客引用管理员/机器人消息不该被封
   for (const e of [...(msg.entities || []), ...(msg.caption_entities || [])]) if (e.url) parts.push(e.url);
   const rows = msg.reply_markup?.inline_keyboard || [];
   for (const row of rows) for (const b of row || []) parts.push(b.text, b.url);

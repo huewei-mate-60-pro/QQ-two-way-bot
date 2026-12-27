@@ -59,6 +59,9 @@ async function updateBannedIndex(env, uid, add) {
 async function unbanUser(env, uid) {
   await del(env, bannedKey(env, uid)); // 只解当前选中/来源机器人
   await del(env, scopedKey(env, 'blockedlog', uid));
+  await del(env, scopedKey(env, 'visitor', uid)); // 解封后重新进新访客观察
+  await del(env, scopedKey(env, 'verified', uid));
+  await del(env, scopedKey(env, 'vfail', uid));
   await updateBannedIndex(env, uid, false); // 索引先更新，面板刷新立马消失
 }
 
@@ -75,14 +78,25 @@ async function ensureTables(env) {
   await d1(env, 'ALTER TABLE blocked_logs ADD COLUMN tag TEXT'); // 旧表补列，已有则报错被 d1 吞掉
   await d1(env, 'ALTER TABLE blocked_logs ADD COLUMN hit TEXT');
 }
+async function kvIndexAdd(env, key, item, match) {
+  const idx = await getJSON(env, key);
+  const arr = (Array.isArray(idx) ? idx : []).filter((x) => !match(x));
+  arr.push(item);
+  await put(env, key, arr.slice(-500));
+}
+async function kvIndexRemove(env, key, match) {
+  const idx = await getJSON(env, key);
+  if (!Array.isArray(idx)) return;
+  await put(env, key, idx.filter((x) => !match(x)));
+}
 async function scheduleDelete(env, chatId, msgId, delaySec) {
   if (!msgId) return;
   // delmsg 的 chat_id 带 tag（双机器人时 "2:<chatId>"），定时任务才知道用哪个机器人删
   if (env.DB) { await ensureTables(env); await d1(env, 'INSERT INTO delmsg VALUES (?,?,?)', env.BOT_TOKEN2 ? `${tagOf(env)}:${chatId}` : String(chatId), msgId, Date.now() + delaySec * 1000); }
-  else await put(env, `${scopedPrefix(env, 'delmsg')}${chatId}:${msgId}`, String(Date.now() + delaySec * 1000), delaySec + 3600);
+  else await kvIndexAdd(env, 'delindex', { chatId: String(chatId), msgId, at: Date.now() + delaySec * 1000, tag: tagOf(env) }, (x) => x.chatId === String(chatId) && x.msgId === msgId);
 }
 function fmtTime(ts) {
-  if (!ts) return '';
+  if (!ts || !Number.isFinite(Number(ts))) return '';
   return new Date(Number(ts)).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 }
 async function recordBlocked(env, user, reason, preview, hit) {
@@ -177,13 +191,21 @@ async function startChallenge(env, pm, msg, opts = {}) {
   await put(env, scopedKey(env, 'chaluser', uid), dbId, pm.verifyTimeoutMinutes * 60 + 120);
   await put(env, `chal:${dbId}`, { uid, answer: ch.answer, options: ch.options, sequence: !!ch.sequence, progress: 0, failures, expiresAt, startMsgId: msg.message_id, tag: tagOf(env) }, pm.verifyTimeoutMinutes * 60 + 120);
   if (env.DB) { await ensureTables(env); await d1(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', dbId, uid, expiresAt); }
-  await sendChallenge(env, pm, msg.chat.id, dbId, ch);
+  else await kvIndexAdd(env, 'chalindex', { dbId, uid, expiresAt, tag: tagOf(env) }, (x) => x.dbId === dbId);
+  const sent = await sendChallenge(env, pm, msg.chat.id, dbId, ch);
+  if (!sent?.ok) { // 验证题没发出去就清状态，别让访客没收到题还超时被封
+    await del(env, `chal:${dbId}`);
+    await del(env, scopedKey(env, 'chaluser', uid));
+    if (env.DB) await d1(env, 'DELETE FROM chal_index WHERE verify_id=?', dbId);
+    else await kvIndexRemove(env, 'chalindex', (x) => x.dbId === dbId);
+  }
   return dbId;
 }
 
 async function answerChallenge(env, pm, cq, dbId, choiceIdx) {
   const state = await getJSON(env, `chal:${dbId}`);
   if (!state || String(cq.from.id) !== state.uid) return;
+  if (state.expiresAt && state.expiresAt <= Date.now()) return; // 已超时，定时任务会封禁，不能抢答通过
   const chalEnv = env.BOT_TOKEN2 ? envForTag(env, state.tag === '2' ? '2' : '1') : env;
   const idx = Number(choiceIdx);
   const choice = Array.isArray(state.options) && Number.isInteger(idx) ? state.options[idx] : undefined;
@@ -208,6 +230,7 @@ async function answerChallenge(env, pm, cq, dbId, choiceIdx) {
     await del(env, scopedKey(chalEnv, 'chaluser', state.uid));
     await del(env, scopedKey(chalEnv, 'vfail', state.uid));
     if (env.DB) await d1(env, 'DELETE FROM chal_index WHERE user_id=?', String(state.uid));
+    else await kvIndexRemove(env, 'chalindex', (x) => x.uid === String(state.uid));
     const ttl = Math.max(60, Math.round(pm.verifiedDays * 86400));
     await put(env, scopedKey(chalEnv, 'verified', state.uid), '1', ttl); // 只免本机器人验证
     // 新访客观察期起点（已有记录不重置）
@@ -228,6 +251,7 @@ async function answerChallenge(env, pm, cq, dbId, choiceIdx) {
     await del(env, scopedKey(chalEnv, 'chaluser', state.uid));
     await del(env, scopedKey(chalEnv, 'vfail', state.uid));
     if (env.DB) await d1(env, 'DELETE FROM chal_index WHERE verify_id=?', dbId);
+    else await kvIndexRemove(env, 'chalindex', (x) => x.dbId === dbId);
     await ban(chalEnv, cq.from, '验证失败', '', '🚫 验证失败次数过多，已封禁');
     return;
   }
@@ -393,16 +417,21 @@ async function showPanel(env, pm, chatId, editMsgId) {
   await rememberPanel(env, chatId, r?.result?.message_id);
 }
 
+function safeCaption(text) {
+  if (text.length <= 1024) return text;
+  const cut = text.lastIndexOf('\n', 1000);
+  return text.slice(0, cut > 200 ? cut : 1000);
+}
 async function editPanel(env, chatId, msgId, text, rows, img) {
   const markup = { inline_keyboard: [...rows, BACK] };
   if (img) {
     const media = await displayImage(env, img, tagOf(env), chatId);
-    const r = await tg(env, 'editMessageMedia', { chat_id: chatId, message_id: msgId, media: { type: 'photo', media, caption: text.slice(0, 1024), parse_mode: 'HTML' }, reply_markup: markup });
+    const r = await tg(env, 'editMessageMedia', { chat_id: chatId, message_id: msgId, media: { type: 'photo', media, caption: safeCaption(text), parse_mode: 'HTML' }, reply_markup: markup });
     if (r?.ok) return;
   }
-  const r = await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: msgId, caption: text.slice(0, 1024), parse_mode: 'HTML', reply_markup: markup });
+  const r = await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: msgId, caption: safeCaption(text), parse_mode: 'HTML', reply_markup: markup });
   if (r?.ok) return;
-  await tg(env, 'editMessageText', { chat_id: chatId, message_id: msgId, text, parse_mode: 'HTML', reply_markup: markup });
+  await tg(env, 'editMessageText', { chat_id: chatId, message_id: msgId, text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: markup });
 }
 
 async function section(env, pm, chatId, msgId, name) {
@@ -505,7 +534,8 @@ async function applyInput(env, raw, pm, action, msg) {
       await setDescription({ ...env, BOT_TOKEN: tokenForTag(env, tagOf(env)) }, text); break;
     case 'vmins': case 'vtimeout': case 'maxfail': case 'vpassdel': case 'ardel': case 'arcd': {
       const min = ['vpassdel', 'ardel', 'arcd'].includes(action) ? 0 : 1;
-      if (!text || !Number.isFinite(num) || num < min) return '⚠️ 请输入有效数字';
+      const max = { vmins: 43200, vtimeout: 1440, maxfail: 100, vpassdel: 86400, ardel: 86400, arcd: 10080 }[action];
+      if (!text || !Number.isFinite(num) || num < min || num > max) return '⚠️ 请输入有效数字';
       if (action === 'vmins') pm.verifiedDays = num / 1440;
       if (action === 'vtimeout') pm.verifyTimeoutMinutes = num;
       if (action === 'maxfail') pm.maxVerifyFailures = Math.floor(num);
@@ -583,18 +613,28 @@ async function forwardToAdmins(env, msg) {
   for (const adminId of adminIds(env)) {
     const admin = Number(adminId);
     if (msg.text) {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text)}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } });
+      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text.slice(0, 3800))}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } });
       if (sent?.ok && sent?.result?.message_id) { delivered = true; await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400); }
     } else {
       const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } });
       if (sent?.ok && sent?.result?.message_id) { delivered = true; await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400); }
       // 同机器人直接 copy；子二的媒体要下载后用子一上传，才能进子一聊天
-      const copied = tag === '1'
-        ? await tg(fwdEnv, 'copyMessage', { chat_id: admin, from_chat_id: msg.chat.id, message_id: msg.message_id })
-        : await relayMedia(env, fwdEnv, msg, admin);
+      let copied = null;
+      if (tag === '1') {
+        copied = await tg(fwdEnv, 'copyMessage', { chat_id: admin, from_chat_id: msg.chat.id, message_id: msg.message_id });
+      } else if (msg.location) {
+        copied = await tg(fwdEnv, 'sendLocation', { chat_id: admin, latitude: msg.location.latitude, longitude: msg.location.longitude });
+      } else if (msg.venue) {
+        copied = await tg(fwdEnv, 'sendVenue', { chat_id: admin, latitude: msg.venue.location.latitude, longitude: msg.venue.location.longitude, title: msg.venue.title, address: msg.venue.address });
+      } else if (msg.contact) {
+        copied = await tg(fwdEnv, 'sendContact', { chat_id: admin, phone_number: msg.contact.phone_number, first_name: msg.contact.first_name, last_name: msg.contact.last_name });
+      } else if (msg.dice) {
+        copied = await tg(fwdEnv, 'sendDice', { chat_id: admin, emoji: msg.dice.emoji });
+      } else {
+        copied = await relayMedia(env, fwdEnv, msg, admin);
+      }
       if (copied?.ok && copied?.result?.message_id) { delivered = true; await put(env, `fwd:${copied.result.message_id}`, { uid, tag }, 30 * 86400); }
       else {
-        delivered = false;
         await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: '⚠️ 访客媒体转发失败' });
       }
     }
@@ -620,9 +660,11 @@ async function autoReply(env, pm, uid, replyToMsgId) {
 
 // 命令解析：/start@机器人名、/START 都认；带别的机器人名不算本机器人的命令
 function parseCommand(text) {
-  const m = String(text || '').trim().match(/^\/([a-zA-Z]+)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/);
-  if (!m) return null;
-  return { cmd: m[1].toLowerCase(), bot: m[2] || '', arg: (m[3] || '').trim() };
+  const t = String(text || '').trim();
+  const m = t.match(/^\/([a-zA-Z][a-zA-Z0-9_]*)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/);
+  if (m) return { cmd: m[1].toLowerCase(), bot: m[2] || '', arg: (m[3] || '').trim() };
+  if (t.startsWith('/')) return { cmd: t.slice(1).split(/\s/)[0].toLowerCase(), bot: '', arg: '' }; // /123、/笑 等也算命令
+  return null;
 }
 function isOurCommand(env, arrivalTag, parsed) {
   if (!parsed) return false;
@@ -669,7 +711,7 @@ export async function handleUpdate(env, update) {
       await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '仅限管理员', show_alert: true });
       return;
     }
-    if (!data.startsWith('adm:unban:') && !data.startsWith('adm:ban:') && !data.startsWith('adm:trust:')) await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
+    if (!data.startsWith('adm:unban:') && !data.startsWith('adm:ban:') && !data.startsWith('adm:trust:') && data !== 'adm:cancelinput') await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
     const chatId = cq.message?.chat?.id;
     const msgId = cq.message?.message_id;
     if (data.startsWith('adm:ban:')) {
@@ -740,6 +782,7 @@ export async function handleUpdate(env, update) {
       return;
     }
     if (data.startsWith('adm:mode:')) {
+      if (!MODES.some(([m]) => m === data.slice(9))) return;
       pm.verificationMode = data.slice(9);
       await saveConfig(env, raw, pm);
       return section(env, pm, chatId, msgId, 'verify');
@@ -764,7 +807,10 @@ export async function handleUpdate(env, update) {
     const em = update.edited_message;
     if (em.chat?.type !== 'private' || !em.from || em.from.is_bot || isAdmin(env, em.from.id)) return;
     if ((await get(env, bannedKey(envForTag(env, arrivalTag), String(em.from.id)))) === '1') return;
-    const hit = matchBlocked(messageText(em), pm.blockedKeywords);
+    const emParsed = parseCommand(String(em.text || '').trim());
+    const hit = (emParsed && !(emParsed.cmd === 'start' && isOurCommand(env, arrivalTag, emParsed)) ? `/${emParsed.cmd}` : null)
+      || matchBlocked(messageText(em), pm.blockedKeywords)
+      || (isForwarded(em) ? matchLinkContact(messageText(em)) : null);
     if (hit) {
       await ban(env, em.from, '违禁词', String(em.text || em.caption || ''), pm.banNoticeText, hit);
       const fwdEnv = env.BOT_TOKEN2 ? envForTag(env, '1') : env;
@@ -784,6 +830,9 @@ export async function handleUpdate(env, update) {
     // 设置输入优先，绝不转发
     const pending = await getJSON(env, `adm_input:${uid}`);
     if (pending?.action) {
+      const isImgAction = pending.action === 'welcomeimg' || pending.action === 'panelimg';
+      if (isImgAction && !msg.photo?.length) { await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '🖼 请直接发图片，或点面板取消' }); return; }
+      if (!isImgAction && !text) { await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '✏️ 请发送文字内容，或点面板取消' }); return; }
       await del(env, `adm_input:${uid}`);
       const done = await applyInput(env, raw, pm, pending.action, msg);
       await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id });
@@ -808,7 +857,7 @@ export async function handleUpdate(env, update) {
         if (msg.reply_to_message?.message_id) {
           target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
           if (!target?.uid) {
-            const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/\((\d+)\)/);
+            const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
             if (m) target = { uid: m[1], tag: arrivalTag };
           }
         }
@@ -828,6 +877,7 @@ export async function handleUpdate(env, update) {
           await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已设为永久信任 ${target.uid}` });
         } else {
           await del(env, scopedKey(cmdEnv, 'trusted', target.uid));
+          await del(env, scopedKey(cmdEnv, 'visitor', target.uid)); // 取消信任后重新观察
           await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已取消信任 ${target.uid}` });
         }
         return;
@@ -842,7 +892,7 @@ export async function handleUpdate(env, update) {
     if (msg.reply_to_message?.message_id) {
       target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
       if (!target?.uid) { // 旧转发消息没映射时，从表头文字里抠 id
-        const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/\((\d+)\)/);
+        const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
         if (m) target = { uid: m[1], tag: arrivalTag };
       }
     }
@@ -908,7 +958,9 @@ export async function handleUpdate(env, update) {
   }
 
   const auditText = messageText(msg);
-  const hit = matchBlocked(auditText, pm.blockedKeywords) || (isForwarded(msg) ? matchLinkContact(auditText) : null);
+  const body = String(msg.text || msg.caption || '').trim();
+  const pureHit = /^[A-Za-z]+$/.test(body) || /^[0-9]$/.test(body) ? body : null;
+  const hit = pureHit || matchBlocked(auditText, pm.blockedKeywords) || (isForwarded(msg) ? matchLinkContact(auditText) : null);
   if (hit) {
     await ban(env, msg.from, '违禁词', String(msg.text || msg.caption || auditText), pm.banNoticeText, hit);
     return;
@@ -952,6 +1004,33 @@ export async function handleUpdate(env, update) {
 export async function handleScheduled(env) {
   await ensureTables(env);
   const now = Date.now();
+  if (!env.DB) {
+    const dels = await getJSON(env, 'delindex');
+    if (Array.isArray(dels) && dels.length) {
+      const keep = [];
+      for (const d of dels) {
+        if (d.at <= now) await tg(env.BOT_TOKEN2 ? envForTag(env, d.tag === '2' ? '2' : '1') : env, 'deleteMessage', { chat_id: Number(d.chatId), message_id: d.msgId });
+        else keep.push(d);
+      }
+      await put(env, 'delindex', keep);
+    }
+    const chals = await getJSON(env, 'chalindex');
+    if (Array.isArray(chals) && chals.length) {
+      const keep = [];
+      for (const c of chals) {
+        if (c.expiresAt > now) { keep.push(c); continue; }
+        const chalEnv = env.BOT_TOKEN2 ? envForTag(env, c.tag === '2' ? '2' : '1') : env;
+        const verified = await get(env, scopedKey(chalEnv, 'verified', c.uid));
+        const alreadyBanned = (await get(env, bannedKey(chalEnv, c.uid))) === '1';
+        if (!verified && !alreadyBanned && (await getJSON(env, `chal:${c.dbId}`))) {
+          await ban(chalEnv, { id: c.uid }, '验证超时', '', '🚫 验证超时，已封禁');
+        }
+        await del(env, `chal:${c.dbId}`);
+      }
+      await put(env, 'chalindex', keep);
+    }
+    return;
+  }
   if (env.DB) {
     const due = await d1(env, 'SELECT chat_id,msg_id FROM delmsg WHERE at<=? LIMIT 100', now);
     for (const r of due?.results || []) {
@@ -965,7 +1044,8 @@ export async function handleScheduled(env) {
       const chal = await getJSON(env, `chal:${r.verify_id}`);
       const chalTag = chal?.tag === '2' ? '2' : '1';
       const alreadyVerified = await get(env, scopedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, 'verified', r.user_id));
-      if (chal && !alreadyVerified) {
+      const alreadyBanned = (await get(env, bannedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, r.user_id))) === '1';
+      if (chal && !alreadyVerified && !alreadyBanned) {
         const tag = chal.tag === '2' ? '2' : '1';
         await ban(env.BOT_TOKEN2 ? envForTag(env, tag) : env, { id: r.user_id }, '验证超时', '', '🚫 验证超时，已封禁');
         await del(env, `chal:${r.verify_id}`);

@@ -48,7 +48,7 @@ export default {
       return Response.json({ ok: true, results });
     }
     if ((url.pathname === '/webhook' || url.pathname === '/webhook2') && request.method === 'POST') {
-      if (env.WEBHOOK_SECRET && request.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) {
+      if (!env.WEBHOOK_SECRET || request.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) { // 没设 secret 直接拒，防伪造 update 冒充管理员
         return new Response('forbidden', { status: 403 });
       }
       const update = await request.json().catch(() => null);

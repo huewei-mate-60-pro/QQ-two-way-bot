@@ -1,6 +1,6 @@
 // 重写遗漏修复回归测试：mock KV + Telegram fetch，不联网，只用假 ID。
 import assert from 'node:assert';
-import { handleUpdate } from '../src/bot.js';
+import { handleUpdate, handleScheduled } from '../src/bot.js';
 import worker from '../src/index.js';
 import { matchBlocked, matchLinkContact, matchAd } from '../src/filter.js';
 
@@ -269,6 +269,83 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   await handleUpdate(env, msg(VISITOR, '/start', 63));
   assert.equal(sendsTo(calls, VISITOR).filter((c) => c.body.text === '欢迎语文本').length, 1, 'welcome text fallback once');
   console.log('batch delete/number/welcome fallback ok');
+}
+
+
+
+// 自查修复：纯字母不被昵称稀释、下划线命令、全角@、空格链接、夹汉字不误伤
+{
+  const { env, store } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(env, msg(VISITOR, 'hello', 70));
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'pure letters banned despite nickname');
+  const e2 = makeEnv();
+  await handleUpdate(e2.env, msg(VISITOR, '/help_me', 71));
+  assert.equal(e2.store.get(`banned:${VISITOR}`), '1', 'underscore command banned');
+  assert.equal(matchBlocked('＠someuser', ''), '@用户名', 'fullwidth @');
+  assert.equal(matchBlocked('@ someuser', ''), '@用户名', 'spaced @');
+  assert.equal(matchBlocked('t . me / abc', ''), '群组链接', 'spaced t.me');
+  assert.equal(matchBlocked('广阔天空告诉你', '广告'), null, 'CJK gap not false positive');
+  assert.equal(matchBlocked('广abc告', '广告'), '广告', 'letter gap still hits');
+  assert.equal(matchBlocked('代shou付', '代付'), '代付', 'pinyin gap hits');
+  assert.equal(matchBlocked('去茶馆喝茶', ''), null, 'benign word not banned');
+  assert.ok(matchBlocked('seqing', ''), 'pinyin porn banned');
+  console.log('self-audit filter ok');
+}
+
+// 自查修复：过期挑战不能抢答；无 D1 定时任务封超时+删消息
+{
+  const { env, calls, store } = makeEnv();
+  await handleUpdate(env, msg(VISITOR, '/start', 72));
+  const chalKey = [...store.keys()].find((k) => k.startsWith('chal:'));
+  const dbId = chalKey.slice(5);
+  const state = JSON.parse(store.get(chalKey));
+  state.expiresAt = Date.now() - 1000;
+  store.set(chalKey, JSON.stringify(state));
+  const idx = JSON.parse(store.get('chalindex'));
+  idx[0].expiresAt = Date.now() - 1000;
+  store.set('chalindex', JSON.stringify(idx));
+  store.set('delindex', JSON.stringify([{ chatId: String(VISITOR), msgId: 555, at: Date.now() - 1, tag: '1' }]));
+  const rightIdx = state.options.indexOf(state.answer);
+  await handleUpdate(env, { callback_query: { id: 'cx', from: { id: VISITOR }, message: { message_id: 901, chat: { id: VISITOR, type: 'private' } }, data: `v:${dbId}:${rightIdx}` } });
+  assert.ok(!store.has(`verified:${VISITOR}`), 'expired challenge cannot pass');
+  calls.length = 0;
+  await handleScheduled(env);
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'KV scheduled timeout ban');
+  assert.ok(calls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 555), 'KV scheduled delete');
+  console.log('self-audit scheduled ok');
+}
+
+// 自查修复：cancelinput 只 answer 一次；非法 mode 不保存；pending 类型不对不消费
+{
+  const { env, calls, store } = makeEnv();
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'welcome', panelMsgId: 901 }));
+  await handleUpdate(env, { callback_query: { id: 'cc', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: 'adm:cancelinput' } });
+  assert.equal(calls.filter((c) => c.method === 'answerCallbackQuery').length, 1, 'cancel answers once');
+  calls.length = 0;
+  await handleUpdate(env, { callback_query: { id: 'cm', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: 'adm:mode:<b>x</b>' } });
+  assert.equal(JSON.parse(store.get('config:panel')).pmBot.verificationMode, 'quiz', 'invalid mode not saved');
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'welcome', panelMsgId: 901 }));
+  await handleUpdate(env, { message: { message_id: 73, from: { id: ADMIN, first_name: 'A' }, chat: { id: ADMIN, type: 'private' }, sticker: { file_id: 'st1' } } });
+  assert.ok(store.has(`adm_input:${ADMIN}`), 'pending kept on wrong type');
+  assert.equal(JSON.parse(store.get('config:panel')).pmBot.welcomeText, '欢迎语文本', 'welcome not blanked');
+  console.log('self-audit panel ok');
+}
+
+// 自查修复：编辑成命令封禁；webhook 无 secret 拒绝；长转发截断
+{
+  const { env, store } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(env, { edited_message: { message_id: 74, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, text: '/help' } });
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'edited to command banned');
+  const res = await worker.fetch(new Request('https://example.workers.dev/webhook', { method: 'POST', body: '{}' }), { ...env, WEBHOOK_SECRET: '' }, { waitUntil() {} });
+  assert.equal(res.status, 403, 'webhook without secret rejected');
+  const e2 = makeEnv();
+  e2.store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(e2.env, msg(VISITOR, '你'.repeat(4000), 75));
+  const fwd = sendsTo(e2.calls, ADMIN)[0];
+  assert.ok(fwd && fwd.body.text.length <= 4096, 'long forward truncated');
+  console.log('self-audit misc ok');
 }
 
 console.log('all fixes tests passed');
