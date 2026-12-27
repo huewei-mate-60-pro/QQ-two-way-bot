@@ -78,23 +78,9 @@ export function buildWebAppUrl(requestOrigin, query = '') {
  * In private chats Telegram supports `web_app` buttons directly.
  * In groups/supergroups Telegram ONLY allows direct-link `url` buttons for Mini Apps.
  */
-export function buildPanelButton(env, requestOrigin, text, options = {}) {
-  const { isGroup = false, startParam = '', query = '' } = options;
-  if (isGroup) {
-    const direct = buildMiniAppDirectLink(env, startParam);
-    if (direct) {
-      return { text, url: direct };
-    }
-    const botUsername = (env.BOT_USERNAME || '').replace(/^@/, '');
-    if (botUsername) {
-      return { text, url: `https://t.me/${botUsername}?start=panel` };
-    }
-    return { text, url: buildWebAppUrl(requestOrigin, query) };
-  }
-  return {
-    text,
-    web_app: { url: buildWebAppUrl(requestOrigin, query) },
-  };
+export function buildPanelButton(env, requestOrigin, text) {
+  const botUsername = (env.BOT_USERNAME || '').replace(/^@/, '');
+  return { text, url: botUsername ? `https://t.me/${botUsername}?start=panel` : 'https://t.me/' };
 }
 
 export function escapeHtml(text = '') {

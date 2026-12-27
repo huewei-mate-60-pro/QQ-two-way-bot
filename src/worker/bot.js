@@ -99,9 +99,9 @@ export function buildBotCommandSets(cfg = {}) {
   const enableCheckin = Boolean(cfg?.community?.enableCheckin);
   const privateCommands = [
     { command: 'start', description: '开始联系主人 / 人机验证' },
-    { command: 'panel', description: '打开个人面板小程序' },
+    
   ];
-  const groupCommands = [{ command: 'panel', description: '打开个人面板小程序' }];
+  const groupCommands = [];
   if (enableCheckin) {
     privateCommands.push({ command: 'checkin', description: '每日签到领积分' });
     groupCommands.push(
@@ -125,7 +125,7 @@ export function buildBotCommandSets(cfg = {}) {
     { command: 'unban', description: '解除拉黑' },
     { command: 'trust', description: '设为永久信任（免验证）' },
     { command: 'close', description: '结束当前对话' },
-    { command: 'panel', description: '打开个人面板小程序' },
+    
   ];
   return { privateCommands, groupCommands, adminPrivateCommands, supergroupAdminCommands };
 }
@@ -2020,7 +2020,7 @@ async function handlePrivatePanelCommand(
 ) {
   const isAdmin = await isUserAdmin(env, msg.from.id, tgCall);
   const rawWelcome = String(config.pmBot.welcomeText ?? '').trim();
-  const welcome = rawWelcome || (isStart ? '' : '欢迎使用个人面板！');
+  const welcome = rawWelcome || (isStart ? '' : '你好！');
   const includePanelBtn = isAdmin && (!isStart || config.pmBot.showPanelButtonInWelcome !== false);
 
   const rows = [];
