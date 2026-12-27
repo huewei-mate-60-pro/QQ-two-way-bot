@@ -208,16 +208,17 @@ const HOME_ROWS = [
 const BACK = [{ text: '⬅️ 返回', callback_data: 'adm:home' }];
 const MODES = [['quiz', '❓ 问答'], ['emoji', '😀 表情'], ['sticker_quiz', '🎨 贴纸'], ['image_code', '🔢 图片数字'], ['curve_drag', '🧩 曲线拖动'], ['off', '🚫 关闭']];
 
-const SELECTOR_IMG = 'https://qq-bot-xmsl.fu752738629.workers.dev/welcome-xmsl.webp';
-const SELECTOR_ROWS = [
-  [{ text: '@x_m_s_lbot', callback_data: 'adm:bot:1' }],
-  [{ text: '@x_m_s_l_bot', callback_data: 'adm:bot:2' }],
-];
-function botName(env) {
-  return env.BOT_TAG === '2' ? '@x_m_s_l_bot' : '@x_m_s_lbot';
+// 机器人用户名从环境变量读（BOT_USERNAME / BOT_USERNAME2），代码里不写死个人信息。
+function botNameForTag(env, tag) {
+  const name = tag === '2' ? env.BOT_USERNAME2 : env.BOT_USERNAME;
+  return name ? `@${String(name).replace(/^@/, '')}` : (tag === '2' ? '子二' : '子一');
 }
-function botNameForTag(tag) {
-  return tag === '2' ? '@x_m_s_l_bot' : '@x_m_s_lbot';
+function botName(env) { return botNameForTag(env, env.BOT_TAG === '2' ? '2' : '1'); }
+function selectorRows(env) {
+  return [
+    [{ text: botNameForTag(env, '1'), callback_data: 'adm:bot:1' }],
+    [{ text: botNameForTag(env, '2'), callback_data: 'adm:bot:2' }],
+  ];
 }
 // 指定机器人的 token：子二用 BOT_TOKEN2，子一用入口保留的 BOT_TOKEN1
 //（子二 update 里 BOT_TOKEN 已被换成子二的；单机器人时就是 BOT_TOKEN）。
@@ -299,12 +300,12 @@ async function rememberPanel(env, chatId, msgId) {
 
 async function showSelector(env, chatId, editMsgId, arrivalTag) {
   const text = '🤖 <b>选择机器人</b>';
-  const markup = { inline_keyboard: SELECTOR_ROWS };
+  const markup = { inline_keyboard: selectorRows(env) };
   // 在哪个机器人聊天里打开，就用哪个机器人的图（按到达机器人判定，不看选中状态）。
   const tag = arrivalTag === '2' ? '2' : '1';
   const cfgEnv = env.BOT_TOKEN2 ? envForTag(env, tag) : env;
   const { raw, pm } = await loadConfig(cfgEnv);
-  let img = await imageForDisplay(env, pm.welcomeImageUrl || SELECTOR_IMG, tag);
+  let img = await imageForDisplay(env, pm.welcomeImageUrl, tag);
   if (img && img !== pm.welcomeImageUrl) { pm.welcomeImageUrl = img; await saveConfig(cfgEnv, raw, pm); }
   img = await displayImage(env, img, tag, chatId);
   // 简介同步到当前机器人（子二之前没设置过，所以一个有一个没有）
@@ -519,7 +520,7 @@ async function forwardToAdmins(env, msg) {
   await put(env, scopedKey(env, 'lastact', uid), String(Date.now())); // 与该访客最后往来时间（按机器人分开）
   await put(env, scopedKey(env, 'blockcand', uid), { text: messageText(msg).slice(0, 100), tag, at: Date.now() }, 86400);
   const name = `${msg.from.first_name || ''}${msg.from.username ? ` @${msg.from.username}` : ''} (${uid})`;
-  const header = `🤖 ${botNameForTag(tag)}\n👤 ${esc(name)}`;
+  const header = `🤖 ${botNameForTag(env, tag)}\n👤 ${esc(name)}`;
   for (const adminId of adminIds(env)) {
     const admin = Number(adminId);
     if (msg.text) {

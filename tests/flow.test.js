@@ -5,15 +5,15 @@ import assert from 'node:assert';
 import { handleUpdate } from '../src/bot.js';
 import worker from '../src/index.js';
 
-const ADMIN = 7234275098;
+const ADMIN = 900000001;
 const VISITOR = 111222333;
 
 function makeEnv() {
   const store = new Map();
   const base = {
     verifiedDays: 0.0020833333333333333, verifyTimeoutMinutes: 3, maxVerifyFailures: 2,
-    blockedKeywords: '租赁、极搜', welcomeText: 'hi',
-    welcomeImageUrl: 'https://qq-bot-xmsl.fu752738629.workers.dev/welcome-xmsl.webp',
+    blockedKeywords: '广告、推广', welcomeText: 'hi',
+    welcomeImageUrl: 'https://example.workers.dev/welcome-xmsl.webp',
     autoReplyEnabled: true, autoReplyText: '收到', autoReplyDeleteSec: 0, autoReplyCooldownMinutes: 0,
   };
   store.set('config:panel:1', JSON.stringify({ pmBot: { ...base, verificationMode: 'sticker_quiz' } }));
@@ -41,7 +41,7 @@ function makeEnv() {
     return { status: 200, json: async () => ({ ok: true, result: { message_id: 900 + calls.length } }) };
   };
   const env = {
-    BOT_TOKEN: 'tok1', BOT_TOKEN1: 'tok1', BOT_TOKEN2: 'tok2', BOT_USERNAME: 'x_m_s_lbot', BOT_USERNAME2: 'x_m_s_l_bot',
+    BOT_TOKEN: 'tok1', BOT_TOKEN1: 'tok1', BOT_TOKEN2: 'tok2', BOT_USERNAME: 'bot_one', BOT_USERNAME2: 'bot_two',
     ADMIN_IDS: String(ADMIN), WEBHOOK_SECRET: 's3cret',
     TOPIC_MAP: {
       get: async (k, o) => { const v = store.get(k); if (v == null) return null; return o?.type === 'json' ? JSON.parse(v) : v; },
@@ -112,7 +112,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   await handleUpdate({ ...env, BOT_TAG: '2', BOT_TOKEN: 'tok2' }, msg(VISITOR, '你好，想咨询一下', 7));
   const fwd = sendsTo(calls, ADMIN);
   assert.equal(fwd.length, 1);
-  assert.match(fwd[0].body.text, /@x_m_s_l_bot/);
+  assert.match(fwd[0].body.text, /@bot_two/);
   assert.match(fwd[0].body.text, new RegExp(`\\(${VISITOR}\\)`));
   assert.match(fwd[0].body.text, /你好，想咨询一下/);
   assert.ok(!fwd[0].body.reply_markup, 'forwarded message must not have 加入屏蔽池 button');
@@ -148,7 +148,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   });
   assert.equal(store.get(`adm_selected_bot:${ADMIN}`), '2');
   const panel = calls.find((c) => c.method === 'editMessageMedia');
-  assert.ok(panel && panel.body.media.caption.includes('@x_m_s_l_bot'), 'main panel titled bot2');
+  assert.ok(panel && panel.body.media.caption.includes('@bot_two'), 'main panel titled bot2');
   assert.ok(panel.body.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'adm:bots'));
   calls.length = 0;
   await handleUpdate(env1, {
@@ -168,13 +168,13 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 {
   const { env, calls } = makeEnv();
   const ctx = { waitUntil: (p) => { ctx.p = p; } };
-  const res = await worker.fetch(new Request('https://qq-bot-xmsl.fu752738629.workers.dev/setup2'), env, ctx);
+  const res = await worker.fetch(new Request('https://example.workers.dev/setup2'), env, ctx);
   assert.equal(res.status, 200);
   const setHook = calls.find((c) => c.method === 'setWebhook');
   assert.ok(setHook.url.includes('/bottok2/'));
-  assert.equal(setHook.body.url, 'https://qq-bot-xmsl.fu752738629.workers.dev/webhook?bot=2');
+  assert.equal(setHook.body.url, 'https://example.workers.dev/webhook?bot=2');
   calls.length = 0;
-  const res2 = await worker.fetch(new Request('https://qq-bot-xmsl.fu752738629.workers.dev/webhook?bot=2', {
+  const res2 = await worker.fetch(new Request('https://example.workers.dev/webhook?bot=2', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-telegram-bot-api-secret-token': 's3cret' },
     body: JSON.stringify(msg(VISITOR, '/start')),
@@ -199,8 +199,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   const fwds = sendsTo(calls, ADMIN);
   assert.equal(fwds.length, 2);
   assert.ok(fwds.every((c) => c.url.includes('/bottok1/')), 'both forwards into bot1');
-  assert.match(fwds[0].body.text, /@x_m_s_lbot/);
-  assert.match(fwds[1].body.text, /@x_m_s_l_bot/);
+  assert.match(fwds[0].body.text, /@bot_one/);
+  assert.match(fwds[1].body.text, /@bot_two/);
   assert.deepEqual(JSON.parse(store.get('dm:last')), { uid: String(B), tag: '2' });
   const fwdIdOf = (uid) => Number([...store.keys()]
     .find((k) => k.startsWith('fwd:') && JSON.parse(store.get(k)).uid === String(uid)).slice(4));
@@ -260,7 +260,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     },
   });
   const header = sendsTo(calls, ADMIN)[0];
-  assert.ok(header && header.url.includes('/bottok1/') && /@x_m_s_l_bot/.test(header.body.text));
+  assert.ok(header && header.url.includes('/bottok1/') && /@bot_two/.test(header.body.text));
   const photo = calls.find((c) => c.method === 'sendPhoto');
   assert.ok(photo && photo.url.includes('/bottok1/') && photo.body.chat_id === String(ADMIN), 'photo uploaded via bot1');
   assert.ok(calls.some((c) => c.method === 'getFile' && c.url.includes('/bottok2/')), 'download via bot2');
@@ -287,8 +287,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1' };
   const env2 = { ...env, BOT_TAG: '2', BOT_TOKEN: 'tok2' };
-  // 子一屏蔽词（租赁）触发封禁 -> 只进子一黑名单
-  await handleUpdate(env1, msg(VISITOR, '租赁服务', 51));
+  // 子一屏蔽词（广告）触发封禁 -> 只进子一黑名单
+  await handleUpdate(env1, msg(VISITOR, '广告服务', 51));
   assert.equal(store.get(`banned:1:${VISITOR}`), '1');
   assert.ok(!store.has(`banned:2:${VISITOR}`) && !store.has(`banned:${VISITOR}`));
   // 同一访客在子一 /start 无反应，在子二 /start 正常出验证题
@@ -351,10 +351,10 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 // 10) 单机器人模式：仍用 banned:<uid>（无 tag），封禁后 /start 无反应
 {
   const { env, calls, store } = makeEnv();
-  store.set('config:panel', JSON.stringify({ pmBot: { verificationMode: 'quiz', blockedKeywords: '租赁' } }));
+  store.set('config:panel', JSON.stringify({ pmBot: { verificationMode: 'quiz', blockedKeywords: '广告' } }));
   const single = { ...env };
   delete single.BOT_TOKEN2;
-  await handleUpdate(single, msg(VISITOR, '租赁服务', 61));
+  await handleUpdate(single, msg(VISITOR, '广告服务', 61));
   assert.equal(store.get(`banned:${VISITOR}`), '1', 'single-bot banned key has no tag');
   assert.ok(![...store.keys()].some((k) => /^banned:[12]:/.test(k)), 'no tagged keys in single-bot mode');
   calls.length = 0;
@@ -404,10 +404,10 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 
   // blockcand 分开：同一访客两边发不同文案，点子一那条的按钮只加子一文案/只封子一
   store.set(`verified:2:${VISITOR}`, '1');
-  await handleUpdate(env1, msg(VISITOR, '子一推广文', 75));
-  await handleUpdate(env2, msg(VISITOR, '子二推广文', 76));
-  assert.equal(JSON.parse(store.get(`blockcand:1:${VISITOR}`)).text, '子一推广文');
-  assert.equal(JSON.parse(store.get(`blockcand:2:${VISITOR}`)).text, '子二推广文');
+  await handleUpdate(env1, msg(VISITOR, '子一文案甲', 75));
+  await handleUpdate(env2, msg(VISITOR, '子二文案乙', 76));
+  assert.equal(JSON.parse(store.get(`blockcand:1:${VISITOR}`)).text, '子一文案甲');
+  assert.equal(JSON.parse(store.get(`blockcand:2:${VISITOR}`)).text, '子二文案乙');
   assert.ok(!store.has(`blockcand:${VISITOR}`));
   await handleUpdate(env1, {
     callback_query: {
@@ -417,8 +417,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   });
   const cfg1 = JSON.parse(store.get('config:panel:1')).pmBot;
   const cfg2 = JSON.parse(store.get('config:panel:2')).pmBot;
-  assert.ok(cfg1.blockedKeywords.includes('子一推广文') && !cfg1.blockedKeywords.includes('子二推广文'));
-  assert.ok(!cfg2.blockedKeywords.includes('子一推广文'));
+  assert.ok(cfg1.blockedKeywords.includes('子一文案甲') && !cfg1.blockedKeywords.includes('子二文案乙'));
+  assert.ok(!cfg2.blockedKeywords.includes('子一文案甲'));
   assert.equal(store.get(`banned:1:${VISITOR}`), '1');
   assert.ok(!store.has(`banned:2:${VISITOR}`), 'block pool bans source bot only');
   console.log('per-bot verified/startuser/chal/blockcand ok');
@@ -527,12 +527,12 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1' };
-  await handleUpdate(env1, msg(VISITOR, '原极搜团队招人', 101));
+  await handleUpdate(env1, msg(VISITOR, '原推广团队招人', 101));
   assert.equal(store.get(`banned:1:${VISITOR}`), '1');
   const log = JSON.parse(store.get(`blockedlog:1:${VISITOR}`));
   assert.equal(log.reason, '违禁词');
-  assert.equal(log.hit, '极搜', 'hit word recorded');
-  assert.equal(log.preview, '原极搜团队招人', 'preview recorded');
+  assert.equal(log.hit, '推广', 'hit word recorded');
+  assert.equal(log.preview, '原推广团队招人', 'preview recorded');
   assert.ok(!store.has(`blockedlog:2:${VISITOR}`) && !store.has(`blockedlog:${VISITOR}`), 'log scoped by bot');
 
   // 黑名单面板（选中子一）显示 id + 触发屏蔽词: 原文；子二列表没有他
@@ -548,7 +548,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     return calls.find((c) => c.method === 'editMessageCaption').body.caption;
   };
   const cap1 = await listCaption('1');
-  assert.ok(cap1.includes(`${VISITOR}</code> 触发屏蔽词: 原极搜团队招人`), `panel shows reason+preview: ${cap1}`);
+  assert.ok(cap1.includes(`${VISITOR}</code> 触发屏蔽词: 原推广团队招人`), `panel shows reason+preview: ${cap1}`);
   const cap2 = await listCaption('2');
   assert.ok(!cap2.includes(String(VISITOR)), 'bot2 blacklist does not show bot1 ban');
 
@@ -573,9 +573,9 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   // 单机器人：blockedlog:<uid> 无 tag，面板同样显示
   const single = { ...env };
   delete single.BOT_TOKEN2;
-  store.set('config:panel', JSON.stringify({ pmBot: { verificationMode: 'quiz', blockedKeywords: '极搜' } }));
-  await handleUpdate(single, msg(VISITOR, '极搜来了', 102));
-  assert.equal(JSON.parse(store.get(`blockedlog:${VISITOR}`)).hit, '极搜');
+  store.set('config:panel', JSON.stringify({ pmBot: { verificationMode: 'quiz', blockedKeywords: '推广' } }));
+  await handleUpdate(single, msg(VISITOR, '推广来了', 102));
+  assert.equal(JSON.parse(store.get(`blockedlog:${VISITOR}`)).hit, '推广');
   calls.length = 0;
   await handleUpdate(single, {
     callback_query: {
@@ -584,7 +584,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     },
   });
   const capS = calls.find((c) => c.method === 'editMessageCaption').body.caption;
-  assert.ok(capS.includes('触发屏蔽词: 极搜来了'), `single-bot panel: ${capS}`);
+  assert.ok(capS.includes('触发屏蔽词: 推广来了'), `single-bot panel: ${capS}`);
   console.log('blockedlog KV record ok');
 }
 
@@ -596,7 +596,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1' };
   const GHOST = 100000099;
-  await handleUpdate(env1, msg(VISITOR, '原极搜团队招人', 111));
+  await handleUpdate(env1, msg(VISITOR, '原推广团队招人', 111));
   assert.deepEqual(JSON.parse(store.get('bannedindex:1')), [String(VISITOR)], 'ban updates index');
   assert.ok(!store.has('bannedindex:2'), 'bot2 index untouched');
 
@@ -641,7 +641,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.ok(!store.has(`banned:1:${VISITOR}`), 'banned key removed');
 
   // 再次封禁 -> 索引加回；输入 ID 解封 -> 索引移除，面板不再显示
-  await handleUpdate(env1, msg(VISITOR, '极搜又来了', 112));
+  await handleUpdate(env1, msg(VISITOR, '推广又来了', 112));
   assert.deepEqual(JSON.parse(store.get('bannedindex:1')), [String(VISITOR)], 're-ban re-adds to index');
   store.set(`adm_selected_bot:${ADMIN}`, '1');
   store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'unban', panelMsgId: 901 }));
@@ -751,25 +751,25 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1' };
   store.set(`verified:1:${VISITOR}`, '1');
-  // 正文干净，但转发来源频道名含屏蔽词（极搜）
+  // 正文干净，但转发来源频道名含屏蔽词（推广）
   await handleUpdate(env1, {
     message: {
       message_id: 131, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' },
-      text: '看看这个', forward_origin: { type: 'channel', chat: { title: '极搜团队频道', username: 'jisou' } },
+      text: '看看这个', forward_origin: { type: 'channel', chat: { title: '推广团队频道', username: 'jisou' } },
     },
   });
   assert.equal(store.get(`banned:1:${VISITOR}`), '1', 'forwarded origin hit -> banned');
   assert.ok(sendsTo(calls, VISITOR).some((c) => /封禁/.test(c.body.text)), 'ban notice sent');
   assert.equal(sendsTo(calls, ADMIN).length, 0, 'blocked forwarded content not forwarded to admin');
 
-  // 转发图片说明命中屏蔽词（租赁）同样拦截
+  // 转发图片说明命中屏蔽词（广告）同样拦截
   const B = 222333444;
   store.set(`verified:1:${B}`, '1');
   calls.length = 0;
   await handleUpdate(env1, {
     message: {
       message_id: 132, from: { id: B, first_name: 'T' }, chat: { id: B, type: 'private' },
-      photo: [{ file_id: 'ph9' }], caption: '低价租赁私聊',
+      photo: [{ file_id: 'ph9' }], caption: '低价广告私聊',
       forward_origin: { type: 'user', sender_user: { first_name: 'X' } },
     },
   });
@@ -878,7 +878,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     },
   });
   assert.equal(store.get(`adm_selected_bot:${ADMIN}`), '1');
-  assert.ok(calls.some((c) => c.method === 'editMessageMedia' && /@x_m_s_lbot/.test(c.body.media.caption)), 'bot1 panel shown in bot2 chat');
+  assert.ok(calls.some((c) => c.method === 'editMessageMedia' && /@bot_one/.test(c.body.media.caption)), 'bot1 panel shown in bot2 chat');
   // 在子二聊天给子一加屏蔽词
   await handleUpdate(env2, {
     callback_query: {

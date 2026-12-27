@@ -1,7 +1,5 @@
 # QQ 双向机器人
 
-中文 | [English](README_EN.md)
-
 Telegram 双向机器人，部署在 Cloudflare Workers。
 
 - 访客验证、屏蔽词拦截、自动封禁
@@ -13,10 +11,17 @@ Telegram 双向机器人，部署在 Cloudflare Workers。
 ```bash
 git clone https://github.com/huewei-mate-60-pro/QQ-two-way-bot.git
 cd QQ-two-way-bot
-bash install.sh
 ```
 
-按提示填 BOT_TOKEN、TG 数字 ID、机器人用户名。
+在 Cloudflare 建一个 KV 命名空间，把 ID 填进 `wrangler.toml`，填好 `ADMIN_IDS`（你的 TG 数字 ID）和 `BOT_USERNAME`（机器人用户名），然后：
+
+```bash
+npx wrangler secret put BOT_TOKEN
+npx wrangler secret put WEBHOOK_SECRET
+npx wrangler deploy
+```
+
+部署后打开 `https://你的域名/setup?secret=你设的WEBHOOK_SECRET` 完成 webhook 设置。
 
 ## 默认配置
 

@@ -3,8 +3,8 @@ import { matchBlocked } from '../src/filter.js';
 import { parseKeywords, normalize } from '../src/config.js';
 
 // 屏蔽词：、分隔，子串命中
-assert.equal(matchBlocked('原极搜团队', '租赁、极搜、高管'), '极搜');
-assert.equal(matchBlocked('你好，在吗', '租赁、极搜'), null);
+assert.equal(matchBlocked('原推广团队', '广告、推广、引流'), '推广');
+assert.equal(matchBlocked('你好，在吗', '广告、推广'), null);
 // 纯字母 / 单数字
 assert.equal(matchBlocked('hello', ''), 'hello');
 assert.equal(matchBlocked('7', ''), '7');
