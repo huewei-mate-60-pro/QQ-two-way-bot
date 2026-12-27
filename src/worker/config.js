@@ -156,7 +156,7 @@ export const DEFAULT_PROBATION = {
 export const DEFAULT_SMART_FILTER = {
   enabled: true, // 多族推销证据静默拦截（收入「拦截记录」，绝不自动拉黑）
   blockFirstLink: true, // 陌生人首条消息含非白名单链接直接静默收入「拦截记录」（不进通知群、不建话题、可一键补发）
-  aiLearning: true, // D1 本地在线自学习（样本达标后高置信+旁证静默收入「拦截记录」，绝不自动拉黑）
+  aiLearning: false, // D1 本地在线自学习（样本达标后高置信+旁证静默收入「拦截记录」，绝不自动拉黑）
 };
 
 export const DEFAULT_MUSIC = {
