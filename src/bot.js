@@ -713,6 +713,7 @@ export async function handleUpdate(env, update) {
   if ((await get(env, bannedKey(envForTag(env, arrivalTag), uid))) === '1') return; // 只查访客所在机器人
   if (text === '/start' || text.startsWith('/start ')) {
     await put(env, scopedKey(env, 'startuser', uid), { name: msg.from.first_name || '', username: msg.from.username || '', at: Date.now() });
+    if (pm.welcomeText) await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: pm.welcomeText }); // 访客 /start 先发欢迎语
     if (pm.verificationMode === 'off' || (await get(env, scopedKey(env, 'verified', uid)))) {
       await sendAndExpire(env, msg.chat.id, '✅ 已验证，直接发消息即可。', 5);
       await scheduleDelete(env, msg.chat.id, msg.message_id, 5);
