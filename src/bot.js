@@ -406,7 +406,7 @@ async function section(env, pm, chatId, msgId, name) {
     rows.push([{ text: '⏱ 免验证分钟', callback_data: 'adm:set:vmins' }, { text: '⏰ 超时分钟', callback_data: 'adm:set:vtimeout' }]);
     rows.push([{ text: '❌ 失败次数', callback_data: 'adm:set:maxfail' }, { text: '🗑 提示删除秒', callback_data: 'adm:set:vpassdel' }]);
     return editPanel(env, chatId, msgId,
-      `🛡️ <b>验证设置</b>\n\n方式：${pm.verificationMode}\n免验证：${Math.round(pm.verifiedDays * 1440)} 分钟（滑动）\n超时：${pm.verifyTimeoutMinutes} 分钟封禁\n最多失败：${pm.maxVerifyFailures} 次\n通过提示：${pm.verifyPassedDeleteSec ?? 60} 秒后删除（0=不删）`, rows);
+      `🛡️ <b>验证设置</b>\n\n方式：${pm.verificationMode}\n免验证：${Math.round(pm.verifiedDays * 1440)} 分钟（动态）\n超时：${pm.verifyTimeoutMinutes} 分钟封禁\n最多失败：${pm.maxVerifyFailures} 次\n通过提示：${pm.verifyPassedDeleteSec ?? 60} 秒后删除（0=不删）`, rows);
   }
   if (name === 'welcome') {
     return editPanel(env, chatId, msgId, `👋 <b>欢迎语</b>\n\n${esc(pm.welcomeText) || '（未设置）'}`,
@@ -724,9 +724,9 @@ export async function handleUpdate(env, update) {
     await startChallenge(env, pm, msg); // 验证前消息丢弃
     return;
   }
-  // 滑动免验证：只按访客消息间隔刷新
+  // 动态免验证：只按访客消息间隔刷新
   const ttl = Math.max(60, Math.round(pm.verifiedDays * 86400));
-  await put(env, scopedKey(env, 'verified', uid), '1', ttl); // 滑动刷新只刷本机器人
+  await put(env, scopedKey(env, 'verified', uid), '1', ttl); // 动态刷新只刷本机器人
   await forwardToAdmins(env, msg);
   await autoReply(env, pm, uid);
 }

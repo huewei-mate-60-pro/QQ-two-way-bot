@@ -3,7 +3,7 @@
 
 export const DEFAULTS = {
   verificationMode: 'quiz', // quiz | emoji | sticker_quiz | image_code | curve_drag | off
-  verifiedDays: 3 / 1440, // 3 分钟滑动免验证
+  verifiedDays: 3 / 1440, // 3 分钟动态免验证
   verifyTimeoutMinutes: 3,
   verifyPassedDeleteSec: 60, // 验证通过提示自动删除秒数（0=不删）
   maxVerifyFailures: 2,
