@@ -674,7 +674,7 @@ export async function handleUpdate(env, update) {
       const { pm: banPm } = await loadConfig(banEnv);
       await ban(banEnv, { id: banUid }, '手动封禁', '', banPm.banNoticeText);
       await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已封禁', show_alert: true });
-      await tg(env, 'editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } });
+      await tg(env, 'deleteMessage', { chat_id: chatId, message_id: msgId });
       return;
     }
     if (data.startsWith('adm:trust:')) {
