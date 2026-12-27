@@ -259,6 +259,12 @@ async function setDescription(botEnv, text) {
   return results;
 }
 
+// 记住当前面板消息，管理员再点 /start 时删掉上一个面板和 /start 本身。
+async function rememberPanel(env, chatId, msgId) {
+  const tag = env.BOT_TOKEN2 && env.BOT_TOKEN === env.BOT_TOKEN2 ? '2' : '1';
+  if (msgId) await put(env, `adm_panel:${chatId}:${tag}`, String(msgId));
+}
+
 async function showSelector(env, chatId, editMsgId, arrivalTag) {
   const text = '🤖 <b>选择机器人</b>';
   const markup = { inline_keyboard: SELECTOR_ROWS };
@@ -274,14 +280,15 @@ async function showSelector(env, chatId, editMsgId, arrivalTag) {
   if (desc) await setDescription(env, desc);
   if (editMsgId) {
     const r = await tg(env, 'editMessageMedia', { chat_id: chatId, message_id: editMsgId, media: { type: 'photo', media: img, caption: text, parse_mode: 'HTML' }, reply_markup: markup });
-    if (r?.ok) return;
+    if (r?.ok) { await rememberPanel(env, chatId, editMsgId); return; }
     const r2 = await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: editMsgId, caption: text, parse_mode: 'HTML', reply_markup: markup });
-    if (r2?.ok) return;
+    if (r2?.ok) { await rememberPanel(env, chatId, editMsgId); return; }
     const r3 = await tg(env, 'editMessageText', { chat_id: chatId, message_id: editMsgId, text, parse_mode: 'HTML', reply_markup: markup });
-    if (r3?.ok) return;
+    if (r3?.ok) { await rememberPanel(env, chatId, editMsgId); return; }
   }
-  const r = await tg(env, 'sendPhoto', { chat_id: chatId, photo: img, caption: text, parse_mode: 'HTML', reply_markup: markup });
-  if (!r?.ok) await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: markup });
+  let r = await tg(env, 'sendPhoto', { chat_id: chatId, photo: img, caption: text, parse_mode: 'HTML', reply_markup: markup });
+  if (!r?.ok) r = await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: markup });
+  await rememberPanel(env, chatId, r?.result?.message_id);
 }
 
 async function showPanel(env, pm, chatId, editMsgId) {
@@ -291,18 +298,19 @@ async function showPanel(env, pm, chatId, editMsgId) {
   if (editMsgId) {
     if (img) {
       const r = await tg(env, 'editMessageMedia', { chat_id: chatId, message_id: editMsgId, media: { type: 'photo', media: img, caption: text, parse_mode: 'HTML' }, reply_markup: markup });
-      if (r?.ok) return;
+      if (r?.ok) { await rememberPanel(env, chatId, editMsgId); return; }
     }
     const r = await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: editMsgId, caption: text, parse_mode: 'HTML', reply_markup: markup });
-    if (r?.ok) return;
+    if (r?.ok) { await rememberPanel(env, chatId, editMsgId); return; }
     const r2 = await tg(env, 'editMessageText', { chat_id: chatId, message_id: editMsgId, text, parse_mode: 'HTML', reply_markup: markup });
-    if (r2?.ok) return;
+    if (r2?.ok) { await rememberPanel(env, chatId, editMsgId); return; }
   }
   if (img) {
     const r = await tg(env, 'sendPhoto', { chat_id: chatId, photo: img, caption: text, parse_mode: 'HTML', reply_markup: markup });
-    if (r?.ok) return;
+    if (r?.ok) { await rememberPanel(env, chatId, r.result?.message_id); return; }
   }
-  await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: markup });
+  const r = await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: markup });
+  await rememberPanel(env, chatId, r?.result?.message_id);
 }
 
 async function editPanel(env, chatId, msgId, text, rows, img) {
@@ -619,6 +627,9 @@ export async function handleUpdate(env, update) {
       return;
     }
     if (text === '/start' || text.startsWith('/start ')) {
+      const prev = await get(env, `adm_panel:${msg.chat.id}:${arrivalTag}`);
+      if (prev) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: Number(prev) });
+      await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id });
       return env.BOT_TOKEN2 ? showSelector(env, msg.chat.id, undefined, arrivalTag) : showPanel(env, pm, msg.chat.id);
     }
     // 回复访客：引用某条转发消息 -> 回那个访客；直接打字 -> 回最新访客。
