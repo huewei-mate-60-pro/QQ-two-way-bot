@@ -846,7 +846,7 @@ async function ensureVisitorTopic(env, requestOrigin, tgUser, preview = '') {
   const created = await tgCall(env, 'createForumTopic', {
     chat_id: supergroupId,
     name: title,
-    icon_color: 16478047, // 0xFB6F5F soft coral-rose topic icon color
+    icon_color: 16478047, // 0xFB6F5F soft coral topic icon color
   });
 
   const threadId = created.result.message_thread_id;

@@ -816,7 +816,7 @@ export const DEFAULT_CONFIG = {
   ui: {
     navOrder: [...DEFAULT_NAV_ORDER],
     language: DEFAULT_LANGUAGE, // auto | zh | en
-    themePreset: DEFAULT_THEME_PRESET, // rose | ocean | matcha | lavender | mono
+    themePreset: DEFAULT_THEME_PRESET, // ocean | matcha | lavender | mono
     dockStyle: DEFAULT_DOCK_STYLE, // solid | glass
     petSpecies: DEFAULT_PET_SPECIES, // off (default) | bunny | cat | shiba | ghost
     petWidget: DEFAULT_PET_WIDGET, // auto | player | pet | off

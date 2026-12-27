@@ -208,7 +208,7 @@ export async function authenticateRequest(request, env, tgCallFn = null) {
           id: Number(Array.from(parseAdminIds(env))[0] || 100001),
           first_name: 'Rose',
           last_name: '',
-          username: 'rose_owner',
+          username: 'qq_owner',
           language_code: 'zh-hans',
         }
       : {
