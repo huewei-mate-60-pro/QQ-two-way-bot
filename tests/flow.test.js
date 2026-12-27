@@ -14,6 +14,7 @@ function makeEnv() {
     verifiedDays: 0.0020833333333333333, verifyTimeoutMinutes: 3, maxVerifyFailures: 2,
     blockedKeywords: '广告、推广', welcomeText: 'hi',
     welcomeImageUrl: 'https://example.workers.dev/welcome-xmsl.webp',
+    panelImageUrl: 'https://example.workers.dev/panel.webp',
     autoReplyEnabled: true, autoReplyText: '收到', autoReplyDeleteSec: 0, autoReplyCooldownMinutes: 0,
   };
   store.set('config:panel:1', JSON.stringify({ pmBot: { ...base, verificationMode: 'sticker_quiz' } }));
@@ -93,7 +94,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     callback_query: {
       id: 'cq1', from: { id: VISITOR, first_name: 'T' },
       message: { message_id: 901, chat: { id: VISITOR, type: 'private' } },
-      data: `v:${chalKey.slice(5)}:${state.answer}`,
+      data: `v:${chalKey.slice(5)}:${state.options.indexOf(state.answer)}`,
     },
   });
   assert.equal(store.get(`verified:1:${VISITOR}`), '1');
@@ -105,7 +106,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 }
 
 // 3) 已验证访客（子二）发消息 -> 集中转发到子一管理员聊天（带来源机器人表头
-//    无加入屏蔽池按钮）+ 自动回复仍由子二发；dm:last / fwd 映射落 KV
+//    带封禁/屏蔽池/信任按钮）+ 自动回复仍由子二发；dm:last / fwd 映射落 KV
 {
   const { env, calls, store } = makeEnv();
   store.set(`verified:2:${VISITOR}`, '1');
@@ -115,7 +116,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.match(fwd[0].body.text, /@bot_two/);
   assert.match(fwd[0].body.text, new RegExp(`\\(${VISITOR}\\)`));
   assert.match(fwd[0].body.text, /你好，想咨询一下/);
-  assert.ok(!fwd[0].body.reply_markup, 'forwarded message must not have 加入屏蔽池 button');
+  assert.deepEqual(fwd[0].body.reply_markup.inline_keyboard[0].map((b) => b.callback_data),
+    [`adm:ban:2:${VISITOR}`, `adm:block:2:${VISITOR}`, `adm:trust:2:${VISITOR}`], 'forward has ban/block/trust buttons');
   assert.ok(fwd[0].url.includes('/bottok1/'), 'forward must go into bot1 admin chat');
   const auto = sendsTo(calls, VISITOR).find((c) => c.body.text === '收到');
   assert.ok(auto && auto.url.includes('/bottok2/'), 'auto-reply via visitor bot');
@@ -168,7 +170,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 {
   const { env, calls } = makeEnv();
   const ctx = { waitUntil: (p) => { ctx.p = p; } };
-  const res = await worker.fetch(new Request('https://example.workers.dev/setup2'), env, ctx);
+  const res = await worker.fetch(new Request('https://example.workers.dev/setup2?secret=s3cret'), env, ctx);
   assert.equal(res.status, 200);
   const setHook = calls.find((c) => c.method === 'setWebhook');
   assert.ok(setHook.url.includes('/bottok2/'));
@@ -215,8 +217,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   const quote = msg(ADMIN, '回复A', 22);
   quote.message.reply_to_message = { message_id: fwdIdOf(A), text: fwds[0].body.text };
   await handleUpdate({ ...env, BOT_TAG: '1' }, quote);
-  reply = sendsTo(calls, A);
-  assert.equal(reply.length, 1);
+  reply = calls.filter((c) => c.method === 'copyMessage' && c.body.chat_id === A);
+  assert.equal(reply.length, 1, 'quote reply to A via copyMessage (keeps formatting)');
   assert.ok(reply[0].url.includes('/bottok1/'), 'quote reply to A via bot1 token');
   console.log('centralized forward + reply routing ok');
 }
@@ -459,7 +461,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   await handleUpdate(single, {
     callback_query: {
       id: 'cq-single', from: { id: VISITOR }, message: { message_id: 901, chat: { id: VISITOR, type: 'private' } },
-      data: `v:${chalKey.slice(5)}:${state.answer}`,
+      data: `v:${chalKey.slice(5)}:${state.options.indexOf(state.answer)}`,
     },
   });
   assert.equal(store.get(`verified:${VISITOR}`), '1', 'single-bot verified unscoped');
@@ -483,7 +485,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   await handleUpdate(env1, {
     callback_query: {
       id: 'cq-vpass', from: { id: VISITOR }, message: { message_id: 901, chat: { id: VISITOR, type: 'private' } },
-      data: `v:${chalKey.slice(5)}:${state.answer}`,
+      data: `v:${chalKey.slice(5)}:${state.options.indexOf(state.answer)}`,
     },
   });
   const elapsed = Date.now() - t0;
@@ -548,7 +550,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     return calls.find((c) => c.method === 'editMessageCaption').body.caption;
   };
   const cap1 = await listCaption('1');
-  assert.ok(cap1.includes(`${VISITOR}</code> 触发屏蔽词: 原推广团队招人`), `panel shows reason+preview: ${cap1}`);
+  assert.ok(cap1.includes(`T <code>${VISITOR}</code> 触发屏蔽词（命中：推广）: 原推广团队招人`), `panel shows name+reason+hit+preview: ${cap1}`);
   const cap2 = await listCaption('2');
   assert.ok(!cap2.includes(String(VISITOR)), 'bot2 blacklist does not show bot1 ban');
 
@@ -584,7 +586,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     },
   });
   const capS = calls.find((c) => c.method === 'editMessageCaption').body.caption;
-  assert.ok(capS.includes('触发屏蔽词: 推广来了'), `single-bot panel: ${capS}`);
+  assert.ok(capS.includes('触发屏蔽词（命中：推广）: 推广来了'), `single-bot panel: ${capS}`);
   console.log('blockedlog KV record ok');
 }
 
@@ -746,7 +748,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 
 
 // 19) 转发内容审核：转发来源/说明命中屏蔽池 -> 直接封禁+提示，不转发给管理员；
-//     干净的转发正常进管理员聊天且无按钮
+//     干净的转发正常进管理员聊天且带封禁按钮
 {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1' };
@@ -788,7 +790,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   });
   const fwd = sendsTo(calls, ADMIN);
   assert.equal(fwd.length, 1, 'clean forwarded content reaches admin');
-  assert.ok(!fwd[0].body.reply_markup, 'no button on forwarded message');
+  assert.ok(fwd[0].body.reply_markup.inline_keyboard[0].some((b) => b.callback_data === `adm:ban:1:${C}`), 'ban button on forwarded message');
   console.log('forwarded content audit ok');
 }
 
@@ -827,7 +829,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   console.log('10min stale reply guard ok');
 }
 
-// 21) 换欢迎图：面板照片原地换、选择机器人界面同步新图，设置图片不发访客
+// 21) 换欢迎图：欢迎语页照片原地换、选择机器人界面用面板图（两图分开），设置图片不发访客
 {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1', WORKER_ORIGIN: 'https://example.workers.dev' };
@@ -846,7 +848,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
       photo: [{ file_id: 'small' }, { file_id: 'newimg' }],
     },
   });
-  assert.match(JSON.parse(store.get('config:panel:1')).pmBot.welcomeImageUrl, /\/welcome-img\?bot=1&v=/, 'image stored as worker URL (usable by both bots)');
+  assert.match(JSON.parse(store.get('config:panel:1')).pmBot.welcomeImageUrl, /\/welcome-img\?bot=1&kind=welcome&v=/, 'image stored as worker URL (usable by both bots)');
   assert.ok(store.has('welcome_img:1'), 'image bytes stored in KV');
   assert.ok(calls.some((c) => c.method === 'editMessageMedia' && /welcome-img/.test(c.body.media.media)), 'panel photo replaced in place');
   assert.equal(sendsTo(calls, VISITOR).length, 0, 'setting image not sent to visitor');
@@ -857,7 +859,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
       data: 'adm:bots',
     },
   });
-  assert.ok(calls.some((c) => c.method === 'editMessageMedia' && /welcome-img/.test(c.body.media.media) && /选择机器人/.test(c.body.media.caption)), 'selector shows new image');
+  assert.ok(!calls.some((c) => c.method === 'editMessageMedia' && /welcome-img/.test(c.body.media.media)), 'selector uses panel image, not visitor welcome image');
+  assert.ok(calls.some((c) => c.method === 'editMessageMedia' && /选择机器人/.test(c.body.media.caption) && /panel\.webp/.test(c.body.media.media)), 'selector shows panel image');
   console.log('welcome image change ok');
 }
 
@@ -865,10 +868,10 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 {
   const { env, calls, store } = makeEnv();
   const env2 = { ...env, BOT_TAG: '2', BOT_TOKEN: 'tok2', BOT_TOKEN1: 'tok1', BOT_TOKEN2: 'tok2', WORKER_ORIGIN: 'https://example.workers.dev' };
-  const cfg2 = JSON.parse(store.get('config:panel:2')); cfg2.pmBot.welcomeImageUrl = 'legacyimg';
+  const cfg2 = JSON.parse(store.get('config:panel:2')); cfg2.pmBot.panelImageUrl = 'legacyimg';
   store.set('config:panel:2', JSON.stringify(cfg2)); // 子二的图是子一发的 file_id，子二直接用不了
   await handleUpdate(env2, msg(ADMIN, '/start'));
-  assert.match(JSON.parse(store.get('config:panel:2')).pmBot.welcomeImageUrl, /\/welcome-img\?bot=2&v=/, 'bot2 selector uses bot2 image, converted via bot1 token');
+  assert.match(JSON.parse(store.get('config:panel:2')).pmBot.panelImageUrl, /\/welcome-img\?bot=2&kind=welcome&v=/, 'bot2 selector uses bot2 panel image, converted via bot1 token');
   assert.ok(calls.some((c) => c.method === 'sendPhoto' && c.url.includes('/bottok2/')), 'selector opens in bot2 chat');
   calls.length = 0;
   await handleUpdate(env2, {

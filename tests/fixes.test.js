@@ -1,0 +1,274 @@
+// 重写遗漏修复回归测试：mock KV + Telegram fetch，不联网，只用假 ID。
+import assert from 'node:assert';
+import { handleUpdate } from '../src/bot.js';
+import worker from '../src/index.js';
+import { matchBlocked, matchLinkContact, matchAd } from '../src/filter.js';
+
+const ADMIN = 900000001;
+const VISITOR = 111222333;
+
+function makeEnv(overrides = {}) {
+  const store = new Map();
+  const pm = {
+    verificationMode: 'quiz', verifiedDays: 3 / 1440, verifyTimeoutMinutes: 3,
+    verifyPassedDeleteSec: 0, maxVerifyFailures: 2,
+    blockedKeywords: '广告、推广、购买', welcomeText: '欢迎语文本',
+    welcomeImageUrl: 'https://example.workers.dev/w.webp', panelImageUrl: '',
+    autoReplyEnabled: true, autoReplyText: '收到', autoReplyDeleteSec: 0, autoReplyCooldownMinutes: 0,
+    ...overrides,
+  };
+  store.set('config:panel', JSON.stringify({ pmBot: pm }));
+  const calls = [];
+  const flags = { failAdminSend: false, failPhoto: false, failCopy: false };
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (opts.body instanceof FormData) {
+      calls.push({ url: u, method: u.split('/').pop(), body: {} });
+      return { status: 200, json: async () => ({ ok: true, result: { message_id: 900 + calls.length } }) };
+    }
+    const body = JSON.parse(opts.body);
+    const method = u.split('/').pop();
+    calls.push({ url: u, method, body });
+    if (flags.failAdminSend && method === 'sendMessage' && body.chat_id === ADMIN) {
+      return { status: 200, json: async () => ({ ok: false, description: 'blocked' }) };
+    }
+    if (flags.failPhoto && method === 'sendPhoto') {
+      return { status: 200, json: async () => ({ ok: false, description: 'bad photo' }) };
+    }
+    if (flags.failCopy && method === 'copyMessage') {
+      return { status: 200, json: async () => ({ ok: false, description: 'copy failed' }) };
+    }
+    return { status: 200, json: async () => ({ ok: true, result: { message_id: 900 + calls.length } }) };
+  };
+  const env = {
+    BOT_TOKEN: 'tok1', BOT_USERNAME: 'bot_one', ADMIN_IDS: String(ADMIN), WEBHOOK_SECRET: 's3cret',
+    TOPIC_MAP: {
+      get: async (k, o) => { const v = store.get(k); if (v == null) return null; return o?.type === 'json' ? JSON.parse(v) : v; },
+      put: async (k, v) => { store.set(k, v); },
+      delete: async (k) => { store.delete(k); },
+      getWithMetadata: async (k) => ({ value: store.get(k) ?? null, metadata: { ct: 'image/jpeg' } }),
+      list: async ({ prefix }) => ({ keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+    },
+  };
+  return { env, calls, store, flags };
+}
+const msg = (from, text, id = 5, extra = {}) => ({
+  message: { message_id: id, from: { id: from, first_name: 'T' }, chat: { id: from, type: 'private' }, text, ...extra },
+});
+const sendsTo = (calls, chatId) => calls.filter((c) => c.method === 'sendMessage' && c.body.chat_id === chatId);
+const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成验证/.test(c.body.text));
+
+// 1+2+3) callback 只带下标；答错换题且失败不清零；重复发消息不重置不刷屏
+{
+  const { env, calls, store } = makeEnv();
+  await handleUpdate(env, msg(VISITOR, '/start'));
+  assert.equal(challenges(calls).length, 1);
+  const buttons = challenges(calls)[0].body.reply_markup.inline_keyboard[0];
+  for (const b of buttons) assert.match(b.callback_data, /^v:[^:]+:\d+$/, 'callback only index');
+  const chalKey = [...store.keys()].find((k) => k.startsWith('chal:'));
+  const dbId = chalKey.slice(5);
+  let state = JSON.parse(store.get(chalKey));
+  assert.ok(Array.isArray(state.options) && state.options.includes(state.answer), 'options+answer server-side');
+  const expiresAt = state.expiresAt;
+  const wrongIdx = state.options.findIndex((o) => o !== state.answer);
+  calls.length = 0;
+  await handleUpdate(env, {
+    callback_query: { id: 'c1', from: { id: VISITOR }, message: { message_id: 901, chat: { id: VISITOR, type: 'private' } }, data: `v:${dbId}:${wrongIdx}` },
+  });
+  state = JSON.parse(store.get(chalKey));
+  assert.equal(state.failures, 1);
+  assert.equal(store.get(`vfail:${VISITOR}`), '1', 'failure persisted separately');
+  assert.equal(state.expiresAt, expiresAt, 'timeout not reset on wrong answer');
+  assert.ok(calls.some((c) => c.method === 'editMessageText'), 'new question after wrong answer');
+  // 未验证重复发消息：不新建挑战、不刷屏、超时不变、失败不清零
+  calls.length = 0;
+  await handleUpdate(env, msg(VISITOR, '在吗', 6));
+  await handleUpdate(env, msg(VISITOR, '人呢', 7));
+  assert.equal(challenges(calls).length, 0, 'no new challenge spam');
+  assert.equal(JSON.parse(store.get(chalKey)).expiresAt, expiresAt);
+  assert.equal(store.get(`vfail:${VISITOR}`), '1');
+  // 再答错一次达到上限封禁
+  state = JSON.parse(store.get(chalKey));
+  const wrong2 = state.options.findIndex((o) => o !== state.answer);
+  await handleUpdate(env, {
+    callback_query: { id: 'c2', from: { id: VISITOR }, message: { message_id: 901, chat: { id: VISITOR, type: 'private' } }, data: `v:${dbId}:${wrong2}` },
+  });
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'max failures -> ban');
+  console.log('challenge index/failure/no-spam ok');
+}
+
+// 4) 广告组合命中封禁，正常聊天不误伤
+{
+  assert.ok(matchAd('代 | shou dai | 付 24H在线 | 不间断运营 随时响应，稳定服务'));
+  assert.ok(matchAd('大成代收代付 | 日量200万+ | 5000+客户的选择'));
+  assert.equal(matchAd('我想咨询一下，价格多少'), null);
+  assert.equal(matchAd('我们公司稳定运营很多年了'), null, 'single family not ad');
+  const { env, calls, store } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(env, msg(VISITOR, '代收代付，日量200万，稳定运营随时响应', 11));
+  assert.equal(store.get(`banned:${VISITOR}`), '1');
+  assert.equal(sendsTo(calls, ADMIN).length, 0, 'ad not forwarded');
+  console.log('ad detection ok');
+}
+
+// 5+6) 新访客观察扣留链接/转发；链接类型扩展
+{
+  assert.equal(matchLinkContact('看 example.com 好'), '链接');
+  assert.equal(matchLinkContact('https://wa.me/123'), 'WhatsApp链接');
+  assert.equal(matchLinkContact('bit.ly/abc'), '短链');
+  assert.equal(matchLinkContact('1.2.3.4:8080'), '裸IP');
+  assert.equal(matchLinkContact('电话 13800138000'), '电话');
+  assert.equal(matchLinkContact('微信: abcdef123'), '微信号');
+  assert.equal(matchBlocked('telegram.dog/abc', ''), '群组链接');
+  const { env, calls, store } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  store.set(`visitor:${VISITOR}`, JSON.stringify({ firstAt: Date.now(), count: 0 }));
+  await handleUpdate(env, msg(VISITOR, '看这个 example.com', 12));
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /扣留/.test(c.body.text)), 'held notice to admin');
+  assert.equal(sendsTo(calls, VISITOR).filter((c) => c.body.text === '收到').length, 0, 'no auto-reply when held');
+  calls.length = 0;
+  await handleUpdate(env, {
+    message: {
+      message_id: 13, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' },
+      text: '转发内容', forward_origin: { type: 'channel', chat: { title: '新闻' } },
+    },
+  });
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /扣留/.test(c.body.text)), 'forwarded held in observation');
+  console.log('new visitor observation ok');
+}
+
+// 7) 抗混淆 + 昵称/按钮匹配面
+{
+  assert.equal(matchBlocked('廣告來了', '广告'), '广告', 'traditional');
+  assert.equal(matchBlocked('购💰买', '购买'), '购买', 'emoji split');
+  assert.equal(matchBlocked('广​告', '广告'), '广告', 'zero width');
+  assert.equal(matchBlocked('ＴＲＸ', 'trx'), 'trx', 'fullwidth');
+  const { env, store } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  const m = msg(VISITOR, '你好', 14);
+  m.message.from.first_name = '广告小王';
+  await handleUpdate(env, m);
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'nickname hit bans');
+  console.log('obfuscation ok');
+}
+
+// 8) edited_message 守卫
+{
+  const { env, calls, store } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(env, {
+    edited_message: { message_id: 15, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, text: '改成广告了' },
+  });
+  assert.equal(store.get(`banned:${VISITOR}`), '1');
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /编辑消息触发拦截/.test(c.body.text)), 'admin alerted');
+  console.log('edited guard ok');
+}
+
+// 9) 频率限制 40/分钟
+{
+  const { env, calls, store } = makeEnv({ autoReplyEnabled: false });
+  store.set(`verified:${VISITOR}`, '1');
+  for (let i = 0; i < 41; i++) await handleUpdate(env, msg(VISITOR, `消息${i}`, 100 + i));
+  assert.equal(sendsTo(calls, ADMIN).length, 40, '41st dropped');
+  console.log('rate limit ok');
+}
+
+// 10+11) /START@bot 识别、未知命令丢弃、管理员命令
+{
+  const { env, calls, store } = makeEnv();
+  await handleUpdate(env, msg(VISITOR, '/START@bot_one'));
+  assert.equal(challenges(calls).length, 1, '/START@bot_one recognized');
+  assert.ok(!store.has(`banned:${VISITOR}`), 'not banned by @ rule');
+  calls.length = 0;
+  await handleUpdate(env, msg(VISITOR, '/help'));
+  await handleUpdate(env, msg(VISITOR, '/start@other_bot'));
+  assert.equal(calls.length, 0, 'unknown/other-bot commands dropped silently');
+  // 管理员未知命令不转发
+  store.set('dm:last', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
+  store.set(`lastact:${VISITOR}`, String(Date.now()));
+  calls.length = 0;
+  await handleUpdate(env, msg(ADMIN, '/panel', 21));
+  assert.equal(sendsTo(calls, VISITOR).length, 0, 'admin unknown command not sent to visitor');
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /未知命令/.test(c.body.text)));
+  // 管理员 /ban 引用 + /unban 带 ID
+  store.set('fwd:555', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
+  const banMsg = msg(ADMIN, '/ban', 22, { reply_to_message: { message_id: 555, text: 'x' } });
+  await handleUpdate(env, banMsg);
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'admin /ban by quote');
+  await handleUpdate(env, msg(ADMIN, `/unban ${VISITOR}`, 23));
+  assert.ok(!store.has(`banned:${VISITOR}`), 'admin /unban by id');
+  console.log('commands ok');
+}
+
+// 12) /setup2 鉴权 + 清菜单 + edited_message
+{
+  const { env, calls } = makeEnv();
+  env.BOT_TOKEN2 = 'tok2'; env.BOT_USERNAME2 = 'bot_two';
+  const ctx = { waitUntil: () => {} };
+  let res = await worker.fetch(new Request('https://example.workers.dev/setup2'), env, ctx);
+  assert.equal(res.status, 403, 'setup2 without secret rejected');
+  res = await worker.fetch(new Request('https://example.workers.dev/setup2?secret=s3cret'), env, ctx);
+  assert.equal(res.status, 200);
+  const hook = calls.find((c) => c.method === 'setWebhook');
+  assert.ok(hook.body.allowed_updates.includes('edited_message'));
+  assert.ok(calls.some((c) => c.method === 'deleteMyCommands' && c.url.includes('/bottok2/')), 'bot2 commands cleared');
+  console.log('setup2 auth ok');
+}
+
+// 13) 永久信任
+{
+  const { env, calls, store } = makeEnv();
+  store.set(`trusted:${VISITOR}`, '1');
+  await handleUpdate(env, msg(VISITOR, '你好', 31));
+  assert.equal(sendsTo(calls, ADMIN).length, 1, 'trusted forwarded without verification');
+  assert.ok(!store.has(`verified:${VISITOR}`), 'trusted not overwritten by verified');
+  assert.equal(store.get(`trusted:${VISITOR}`), '1');
+  console.log('trusted ok');
+}
+
+// 15+18) 转发失败不自动回复；成功时自动回复引用原消息
+{
+  const { env, calls, store, flags } = makeEnv();
+  store.set(`verified:${VISITOR}`, '1');
+  flags.failAdminSend = true;
+  await handleUpdate(env, msg(VISITOR, '你好', 41));
+  assert.equal(sendsTo(calls, VISITOR).filter((c) => c.body.text === '收到').length, 0, 'no auto-reply on forward failure');
+  assert.ok(sendsTo(calls, ADMIN).length >= 2, 'failure warning attempted');
+  flags.failAdminSend = false;
+  calls.length = 0;
+  await handleUpdate(env, msg(VISITOR, '再来', 42));
+  const auto = sendsTo(calls, VISITOR).find((c) => c.body.text === '收到');
+  assert.equal(auto.body.reply_to_message_id, 42, 'auto-reply quotes visitor message');
+  console.log('forward failure + auto-reply quote ok');
+}
+
+// 16) 管理员回复失败反馈
+{
+  const { env, calls, store, flags } = makeEnv();
+  store.set('dm:last', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
+  store.set(`lastact:${VISITOR}`, String(Date.now()));
+  flags.failCopy = true;
+  await handleUpdate(env, msg(ADMIN, '回复', 51));
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /发送失败/.test(c.body.text)), 'admin told reply failed');
+  console.log('admin reply failure ok');
+}
+
+// 17) 批量删除、数字校验、欢迎图失败兜底
+{
+  const { env, calls, store, flags } = makeEnv();
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'delkw', panelMsgId: 901 }));
+  await handleUpdate(env, msg(ADMIN, '广告、推广', 61));
+  assert.equal(JSON.parse(store.get('config:panel')).pmBot.blockedKeywords, '购买', 'batch delete');
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'vtimeout', panelMsgId: 901 }));
+  calls.length = 0;
+  await handleUpdate(env, msg(ADMIN, 'abc', 62));
+  assert.ok(calls.some((c) => /请输入有效数字/.test(c.body.caption || '')), 'invalid number prompted');
+  assert.notEqual(JSON.parse(store.get('config:panel')).pmBot.verifyTimeoutMinutes, 'abc');
+  flags.failPhoto = true;
+  calls.length = 0;
+  await handleUpdate(env, msg(VISITOR, '/start', 63));
+  assert.equal(sendsTo(calls, VISITOR).filter((c) => c.body.text === '欢迎语文本').length, 1, 'welcome text fallback once');
+  console.log('batch delete/number/welcome fallback ok');
+}
+
+console.log('all fixes tests passed');

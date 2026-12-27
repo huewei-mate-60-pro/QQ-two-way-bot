@@ -1,19 +1,98 @@
-// 屏蔽词过滤：命中即封禁。
+// 屏蔽词 / 广告 / 链接过滤：命中即封禁或扣留。
 import { parseKeywords } from './config.js';
 
+// 常用繁转简（只收广告/屏蔽词里高频字，够用即可，不求全表）
+const TRAD = {
+  '廣': '广', '銷': '销', '賣': '卖', '買': '买', '錢': '钱', '賺': '赚', '優': '优', '惠': '惠',
+  '穩': '稳', '運': '运', '營': '营', '務': '务', '聯': '联', '繫': '系', '號': '号', '碼': '码',
+  '費': '费', '免': '免', '領': '领', '獎': '奖', '紅': '红', '包': '包', '群': '群', '組': '组',
+  '頻': '频', '道': '道', '鏈': '链', '接': '接', '點': '点', '擊': '击', '進': '进', '來': '来',
+  '這': '这', '裡': '里', '麼': '么', '個': '个', '們': '们', '為': '为', '與': '与', '對': '对',
+  '時': '时', '間': '间', '線': '线', '上': '上', '專': '专', '業': '业', '團': '团', '隊': '队',
+  '資': '资', '源': '源', '項': '项', '目': '目', '獲': '获', '利': '利', '潤': '润', '貸': '贷',
+  '賬': '账', '戶': '户', '銀': '银', '轉': '转', '帳': '账', '匯': '汇', '兌': '兑', '換': '换',
+  '幣': '币', '價': '价', '格': '格', '低': '低', '高': '高', '效': '效', '快': '快', '速': '速',
+  '私': '私', '聊': '聊', '加': '加', '微': '微', '信': '信', '電': '电', '話': '话', '詢': '询',
+  '詳': '详', '情': '情', '歡': '欢', '迎': '迎', '詢問': '询问', '顧': '顾', '客': '客', '選': '选',
+  '擇': '择', '萬': '万', '億': '亿', '臺': '台', '灣': '湾', '國': '国', '際': '际', '全': '全',
+  '網': '网', '頁': '页', '站': '站', '址': '址', '登': '登', '錄': '录', '註': '注', '冊': '册',
+  '驗': '验', '證': '证', '碼號': '码号', '開': '开', '關': '关', '閉': '闭', '發': '发', '送': '送',
+  '收': '收', '付': '付', '充': '充', '值': '值', '提': '提', '現': '现', '結': '结', '算': '算',
+  '日': '日', '量': '量', '流': '流', '水': '水', '跑': '跑', '刷': '刷', '單': '单', '兼': '兼',
+  '職': '职', '結算': '结算', '返': '返', '傭': '佣', '金': '金', '薪': '薪', '資薪': '资薪',
+};
+
+export function normalizeText(text) {
+  let s = String(text || '').normalize('NFKC'); // 全角折叠
+  s = s.replace(/[​-‍﻿⁠]/g, ''); // 零宽
+  s = [...s].map((c) => TRAD[c] || c).join('');
+  return s;
+}
+
 function squash(text) {
-  return String(text || '').toLowerCase().replace(/[\s\-_·.。!！?？,，;；:：'"“”‘’()（）[\]{}<>《》/\\|@#$%^&*+=~`]/g, '');
+  // 去标点/空白/emoji，emoji 夹字（购💰买）也能命中
+  return normalizeText(text).toLowerCase()
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
+    .replace(/[\s\-_·.。!！?？,，;；:：'"“”‘’()（）[\]{}<>《》/\\|@#$%^&*+=~`]/g, '');
+}
+
+// 链接 / 联系方式：返回命中的类型，没命中 null。
+// @用户名和 t.me 类在 matchBlocked 里直接封禁；这里的其余类型供新访客扣留。
+export function matchLinkContact(text) {
+  const raw = normalizeText(text);
+  if (!raw.trim()) return null;
+  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
+  if (/wa\.me\//i.test(raw)) return 'WhatsApp链接';
+  if (/\b(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd|cutt\.ly|rebrand\.ly|shorturl\.at|s\.id|rb\.gy)\//i.test(raw)) return '短链';
+  if (/\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|xyz|top|vip|cc|me|info|site|online|club|shop|store|live|pro|app|link|click|icu|buzz|work|fun|one|today|world|life|space|website|tech|ai|gg|tv|pw|su|ru|cn)\b(?:\/\S*)?/i.test(raw)) return '链接';
+  if (/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/.test(raw)) return '裸IP';
+  const digits = raw.replace(/[\s\-()]/g, '');
+  if (/(?:\+?86)?1[3-9]\d{9}\b/.test(digits)) return '电话';
+  if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
+  if (/(qq|QQ号)\s*[:：]?\s*\d{5,12}/.test(raw)) return 'QQ号';
+  return null;
+}
+
+// 广告检测：多族证据组合命中，避免误伤正常聊天。
+// 强短语单独命中；其余需至少两族同时出现。
+const AD_STRONG = ['代收代付', '代付代收', '日量', '跑量', '刷单', '兼职日结', '日结兼职', '稳赚', '躺赚', '博彩', '赌场', '洗钱', '跑分', '四方支付', '支付通道'];
+const AD_FAMILIES = [
+  ['代收', '代付', '代充', '收付', '出款', '入款', '承兑'],
+  ['客户的选择', '客户选择', '万客户', '客户', '选择我们', '行业标杆', '核心竞争力'],
+  ['稳定运营', '不间断运营', '稳定服务', '24h在线', '24小时在线', '全年无休', '随时响应', '长期稳定', '专业服务', '服务为核心'],
+  ['免费领取', '限时优惠', '返利', '返佣', '赚钱', '月入', '日入', '高薪', '兼职', '招代理', '代理加盟', '招商'],
+  ['联系客服', '私聊我', '加我', '联系我', '咨询客服', '点击链接', '点击进入', '立即加入', '马上加入'],
+  ['流水', '资金盘', '投资理财', '高收益', '保本', 'USDT', 'usdt', 'TRX', 'trx'],
+];
+export function matchAd(text) {
+  const flat = squash(text);
+  if (!flat) return null;
+  for (const w of AD_STRONG) if (flat.includes(squash(w))) return w;
+  let hits = 0;
+  let first = null;
+  for (const fam of AD_FAMILIES) {
+    const hit = fam.find((w) => flat.includes(squash(w)));
+    if (hit) { hits++; first = first || hit; }
+  }
+  // 代收代付被符号/拼音拆开（代 | shou dai | 付）也算一族
+  if (/代.{0,10}付/.test(flat) || /shoudai|daifu/.test(flat)) { hits++; first = first || '代收代付'; }
+  // 联系方式/链接算一族证据
+  if (matchLinkContact(text) || /@[a-zA-Z0-9_]{3,}/.test(String(text || ''))) hits++;
+  return hits >= 2 ? first || '广告' : null;
 }
 
 // 返回命中的词，没命中返回 null。
-// 规则：屏蔽词子串命中；整条纯字母；整条单个数字。
+// 规则：@用户名 / 群组链接直接封；整条纯字母；整条单个数字；
+// 广告组合命中；屏蔽词子串命中（抗混淆后比对）。
 export function matchBlocked(text, blockedKeywords) {
   const raw = String(text || '').trim();
   if (!raw) return null;
   if (/@[A-Za-z0-9_]{3,}/.test(raw)) return '@用户名';
-  if (/(t\.me|telegram\.me)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
+  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
   if (/^[A-Za-z]+$/.test(raw)) return raw;
   if (/^[0-9]$/.test(raw)) return raw;
+  const ad = matchAd(raw);
+  if (ad) return ad;
   const flat = squash(raw);
   for (const word of parseKeywords(blockedKeywords)) {
     const w = squash(word);
@@ -22,11 +101,12 @@ export function matchBlocked(text, blockedKeywords) {
   return null;
 }
 
-// 审核文本：正文 + 说明 + 转发来源（频道名/用户名、原作者、签名）+ 链接。
-// 转发进来的内容同样过屏蔽池，命中直接拦截，不转发给管理员。
+// 审核文本：正文 + 说明 + 转发来源 + 引用文本 + 内联按钮文字/URL +
+// 访客昵称 + 链接。转发/引用进来的内容同样过屏蔽池，命中直接拦截。
 export function messageText(msg) {
   if (!msg) return '';
   const parts = [msg.text, msg.caption, msg.author_signature];
+  if (msg.from) parts.push(msg.from.first_name, msg.from.last_name, msg.from.username);
   const o = msg.forward_origin;
   if (o) {
     parts.push(o.chat?.title, o.chat?.username, o.sender_user?.first_name, o.sender_user?.username, o.sender_user_name);
@@ -34,6 +114,14 @@ export function messageText(msg) {
   if (msg.forward_from_chat) parts.push(msg.forward_from_chat.title, msg.forward_from_chat.username);
   if (msg.forward_from) parts.push(msg.forward_from.first_name, msg.forward_from.username);
   if (msg.forward_sender_name) parts.push(msg.forward_sender_name);
+  const quote = msg.reply_to_message;
+  if (quote) parts.push(quote.text, quote.caption);
   for (const e of [...(msg.entities || []), ...(msg.caption_entities || [])]) if (e.url) parts.push(e.url);
+  const rows = msg.reply_markup?.inline_keyboard || [];
+  for (const row of rows) for (const b of row || []) parts.push(b.text, b.url);
   return parts.filter(Boolean).join(' ');
+}
+
+export function isForwarded(msg) {
+  return !!(msg?.forward_origin || msg?.forward_from_chat || msg?.forward_from || msg?.forward_sender_name || msg?.forward_date);
 }

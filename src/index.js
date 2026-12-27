@@ -16,41 +16,36 @@ export default {
     if (url.pathname === '/health') {
       return Response.json({ ok: true, service: 'qq-two-way-bot', hasToken: !!env.BOT_TOKEN, hasKv: !!env.TOPIC_MAP, hasD1: !!env.DB });
     }
-    if (url.pathname === '/setup') {
+    if (url.pathname === '/setup' || url.pathname === '/setup2') {
+      // /setup 和 /setup2 都要 secret 鉴权
       if (!env.WEBHOOK_SECRET || url.searchParams.get('secret') !== env.WEBHOOK_SECRET) {
         return Response.json({ ok: false, error: 'WEBHOOK_SECRET 未配置或不正确' }, { status: 403 });
       }
-      const { pm } = await loadConfig(env);
+      const isBot2 = url.pathname === '/setup2';
+      if (isBot2 && !env.BOT_TOKEN2) return Response.json({ ok: false, error: 'BOT_TOKEN2 未配置' }, { status: 400 });
+      const botEnv = isBot2
+        ? { ...env, BOT_TOKEN: env.BOT_TOKEN2, BOT_USERNAME: env.BOT_USERNAME2 || env.BOT_USERNAME, BOT_TAG: '2' }
+        : env;
+      const { pm } = await loadConfig(botEnv);
       const results = {};
-      results.setWebhook = await tg(env, 'setWebhook', {
-        url: `${url.origin}/webhook`,
+      results.setWebhook = await tg(botEnv, 'setWebhook', {
+        // 子二 webhook 走 /webhook?bot=2：部署 assets run_worker_first 不含
+        // /webhook2，POST 会被静态资源 SPA 兜底吞掉，访客无反应。
+        url: isBot2 ? `${url.origin}/webhook?bot=2` : `${url.origin}/webhook`,
         secret_token: env.WEBHOOK_SECRET,
-        allowed_updates: ['message', 'callback_query'],
+        allowed_updates: ['message', 'edited_message', 'callback_query'],
       });
       const desc = pm.botDescriptionText || pm.welcomeText;
-      if (desc) results.description = await tg(env, 'setMyDescription', { description: desc.slice(0, 512) });
-      // 访客无菜单；管理员只有 /start
-      await tg(env, 'deleteMyCommands', { scope: { type: 'all_private_chats' } });
-      await tg(env, 'deleteMyCommands', { scope: { type: 'all_group_chats' } });
-      await tg(env, 'setChatMenuButton', { menu_button: { type: 'default' } });
+      if (desc) results.description = await tg(botEnv, 'setMyDescription', { description: desc.slice(0, 512) });
+      // 访客无菜单；管理员只有 /start（子一子二都同步清理）
+      await tg(botEnv, 'deleteMyCommands', { scope: { type: 'all_private_chats' } });
+      await tg(botEnv, 'deleteMyCommands', { scope: { type: 'all_group_chats' } });
+      await tg(botEnv, 'setChatMenuButton', { menu_button: { type: 'default' } });
       for (const id of adminIds(env)) {
-        await tg(env, 'setMyCommands', { scope: { type: 'chat', chat_id: Number(id) }, commands: [{ command: 'start', description: '开始使用' }] });
-        await tg(env, 'setChatMenuButton', { chat_id: Number(id), menu_button: { type: 'default' } });
+        await tg(botEnv, 'setMyCommands', { scope: { type: 'chat', chat_id: Number(id) }, commands: [{ command: 'start', description: '开始使用' }] });
+        await tg(botEnv, 'setChatMenuButton', { chat_id: Number(id), menu_button: { type: 'default' } });
       }
       return Response.json({ ok: true, results });
-    }
-    if (url.pathname === '/setup2') {
-      if (!env.BOT_TOKEN2) return Response.json({ ok: false, error: 'BOT_TOKEN2 未配置' }, { status: 400 });
-      const env2 = { ...env, BOT_TOKEN: env.BOT_TOKEN2, BOT_USERNAME: env.BOT_USERNAME2 || env.BOT_USERNAME, BOT_TAG: '2' };
-      const result = await tg(env2, 'setWebhook', {
-        // 注意：部署的 assets run_worker_first 只含 /webhook，不含 /webhook2，
-        // POST /webhook2 会被静态资源 SPA 兜底吞掉（返回 index.html，Worker 不执行）。
-        // 故子二 webhook 走 /webhook?bot=2，靠 query 区分。
-        url: `${url.origin}/webhook?bot=2`,
-        secret_token: env.WEBHOOK_SECRET,
-        allowed_updates: ['message', 'callback_query'],
-      });
-      return Response.json(result || { ok: false });
     }
     if ((url.pathname === '/webhook' || url.pathname === '/webhook2') && request.method === 'POST') {
       if (env.WEBHOOK_SECRET && request.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) {
