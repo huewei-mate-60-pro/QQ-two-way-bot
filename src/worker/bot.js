@@ -2996,11 +2996,6 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         cfg.pmBot[key] = cfg.pmBot[key] === false ? true : false;
         await savePanelConfig(env, cfg).catch(() => {});
         reply = `⚙️ ${key} 已${cfg.pmBot[key] ? '开启' : '关闭'}`;
-      } else if (data === 'adm:toggle:ai') {
-        cfg.pmBot.smartFilter = cfg.pmBot.smartFilter || {};
-        cfg.pmBot.smartFilter.aiLearning = cfg.pmBot.smartFilter.aiLearning === false;
-        await savePanelConfig(env, cfg).catch(() => {});
-        reply = `🧠 学习模式已${cfg.pmBot.smartFilter.aiLearning ? '开启' : '关闭'}`;
       } else if (data.startsWith('adm:set:mode:')) {
         cfg.pmBot.verificationMode = data.slice('adm:set:mode:'.length);
         cfg.pmBot.enableVerification = cfg.pmBot.verificationMode !== 'off';

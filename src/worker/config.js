@@ -1045,7 +1045,7 @@ export function normalizeSmartFilter(baseFilter = DEFAULT_SMART_FILTER, override
   return {
     enabled: (ov.enabled ?? base.enabled) !== false,
     blockFirstLink: (ov.blockFirstLink ?? base.blockFirstLink) !== false,
-    aiLearning: (ov.aiLearning ?? base.aiLearning) !== false,
+    aiLearning: false,
   };
 }
 
