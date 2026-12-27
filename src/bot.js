@@ -530,10 +530,10 @@ async function forwardToAdmins(env, msg) {
   for (const adminId of adminIds(env)) {
     const admin = Number(adminId);
     if (msg.text) {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text)}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }]] } });
+      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text)}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }]] } });
       if (sent?.result?.message_id) await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400);
     } else {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }]] } });
+      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }]] } });
       if (sent?.result?.message_id) await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400);
       // 同机器人直接 copy；子二的媒体要下载后用子一上传，才能进子一聊天
       const copied = tag === '1'
