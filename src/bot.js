@@ -897,8 +897,11 @@ export async function handleUpdate(env, update) {
     await startChallenge(env, pm, msg, { remind: true });
     return;
   }
-  // 未知命令（包括别的机器人的命令）静默丢弃，不转发、不误封
-  if (parsed) return;
+  // 访客除 /start 外发任何命令直接封禁
+  if (parsed) {
+    await ban(env, msg.from, '违禁命令', text, pm.banNoticeText, `/${parsed.cmd}`);
+    return;
+  }
 
   const auditText = messageText(msg);
   const hit = matchBlocked(auditText, pm.blockedKeywords) || (isForwarded(msg) ? matchLinkContact(auditText) : null);
