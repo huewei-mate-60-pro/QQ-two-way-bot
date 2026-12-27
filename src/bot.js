@@ -914,8 +914,8 @@ export async function handleUpdate(env, update) {
     await startChallenge(env, pm, msg); // 验证前消息丢弃，已有挑战不重置不刷屏
     return;
   }
-  // 已验证访客频率限制 40 条/分钟，超限丢弃
-  if (await rateLimited(env, scopedKey(env, 'msgrate', uid), 40, 60000)) return;
+  // 已验证访客频率限制 6 条/分钟，超限丢弃
+  if (await rateLimited(env, scopedKey(env, 'msgrate', uid), 6, 60000)) return;
 
   // 新访客观察：验证后前 3 条或 24 小时内，含链接/转发/联系方式的直接封禁
   //（@用户名和 t.me 已在上面直接封禁；信任访客不扣留）
