@@ -442,7 +442,7 @@ async function section(env, pm, chatId, msgId, name) {
   }
   if (name === 'keywords') {
     const words = parseKeywords(pm.blockedKeywords);
-    return editPanel(env, chatId, msgId, `🔤 <b>屏蔽词</b>（${words.length} 个）\n\n${esc(words.join('、')) || '暂无'}\n\n封禁提示：${esc(pm.banNoticeText)}`,
+    return editPanel(env, chatId, msgId, `🔤 <b>屏蔽词</b>（${words.length} 个）\n\n${esc(words.join('、')) || '暂无'}\n\n<b>默认规则（命中直接封禁）</b>\n• @用户名、群组链接、纯字母、单个数字\n• 访客除 /start 外的命令\n• 广告组合、黄赌毒词\n• 屏蔽词夹字/符号/表情/拼音/繁体\n• 新访客带链接/转发/联系方式\n• 转发带链接/联系方式\n• 限流 1 分钟 6 句\n\n封禁提示：${esc(pm.banNoticeText)}`,
       [[{ text: '➕ 添加', callback_data: 'adm:set:addkw' }, { text: '➖ 删除', callback_data: 'adm:set:delkw' }],
        [{ text: '✏️ 封禁提示', callback_data: 'adm:set:bannotice' }]]);
   }
