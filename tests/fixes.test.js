@@ -182,7 +182,7 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   calls.length = 0;
   await handleUpdate(env, msg(VISITOR, '/help'));
   await handleUpdate(env, msg(VISITOR, '/start@other_bot'));
-  assert.equal(calls.length, 0, 'unknown/other-bot commands dropped silently');
+  assert.ok(store.has(`banned:${VISITOR}`), 'visitor non-start command banned'); store.delete(`banned:${VISITOR}`);
   // 管理员未知命令不转发
   store.set('dm:last', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
   store.set(`lastact:${VISITOR}`, String(Date.now()));
