@@ -586,6 +586,11 @@ export async function handleUpdate(env, update) {
       const { pm: pmSel } = await loadConfig(envSel);
       return showPanel(envSel, pmSel, chatId, msgId);
     }
+    if (data === 'adm:cancelinput') {
+      await del(env, `adm_input:${cq.from.id}`);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '已取消' });
+      return showPanel(env, pm, chatId, msgId);
+    }
     if (data === 'adm:home') return showPanel(env, pm, chatId, msgId);
     if (data.startsWith('adm:unban:')) {
       await unbanUser(env, data.slice(10)); // 只解当前选中机器人，索引同步移除
@@ -637,7 +642,7 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:set:')) {
       const action = data.slice(8);
       await put(env, `adm_input:${cq.from.id}`, { action, panelMsgId: msgId }, 600);
-      return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', []);
+      return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', [[{ text: '❌ 取消', callback_data: 'adm:cancelinput' }]]);
     }
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
@@ -660,6 +665,9 @@ export async function handleUpdate(env, update) {
       return;
     }
     if (text === '/start' || text.startsWith('/start ')) {
+      // 清掉旧访客键盘（客户端会一直保留，直到收到 remove_keyboard）
+      const kb = await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '⌨️', reply_markup: { remove_keyboard: true } });
+      if (kb?.result?.message_id) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: kb.result.message_id });
       const prev = await get(env, `adm_panel:${msg.chat.id}:${arrivalTag}`);
       if (prev) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: Number(prev) });
       const prevStart = await get(env, `adm_start:${msg.chat.id}:${arrivalTag}`);
