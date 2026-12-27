@@ -411,7 +411,7 @@ async function section(env, pm, chatId, msgId, name) {
   }
   if (name === 'welcome') {
     return editPanel(env, chatId, msgId, `👋 <b>欢迎语</b>\n\n${esc(pm.welcomeText) || '（未设置）'}`,
-      [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换访客欢迎图', callback_data: 'adm:set:welcomeimg' }, { text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }]]);
+      [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换访客欢迎图', callback_data: 'adm:set:welcomeimg' }]]);
   }
   if (name === 'autoreply') {
     return editPanel(env, chatId, msgId,
@@ -422,7 +422,7 @@ async function section(env, pm, chatId, msgId, name) {
   // more
   return editPanel(env, chatId, msgId,
     `⚙️ <b>更多设置</b>\n\n机器人简介：${esc(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`,
-    [[{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }]]);
+    [[{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }], [{ text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }]]);
 }
 
 const PROMPTS = {
