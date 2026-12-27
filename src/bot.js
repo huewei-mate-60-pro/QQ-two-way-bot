@@ -530,10 +530,10 @@ async function forwardToAdmins(env, msg) {
   for (const adminId of adminIds(env)) {
     const admin = Number(adminId);
     if (msg.text) {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text)}`, parse_mode: 'HTML' });
+      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text)}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }]] } });
       if (sent?.result?.message_id) await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400);
     } else {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML' });
+      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }]] } });
       if (sent?.result?.message_id) await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400);
       // 同机器人直接 copy；子二的媒体要下载后用子一上传，才能进子一聊天
       const copied = tag === '1'
@@ -584,6 +584,15 @@ export async function handleUpdate(env, update) {
     if (!data.startsWith('adm:unban:')) await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
     const chatId = cq.message?.chat?.id;
     const msgId = cq.message?.message_id;
+    if (data.startsWith('adm:ban:')) {
+      const [, , banTag, banUid] = data.split(':');
+      const banEnv = env.BOT_TOKEN2 ? envForTag(env, banTag) : env;
+      const { pm: banPm } = await loadConfig(banEnv);
+      await ban(banEnv, { id: banUid }, '手动封禁', '', banPm.banNoticeText);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已封禁', show_alert: true });
+      await tg(env, 'editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } });
+      return;
+    }
     if (data === 'adm:bots') return showSelector(env, chatId, msgId, arrivalTag);
     if (data.startsWith('adm:bot:')) {
       const tag = data.slice(8) === '2' ? '2' : '1';
