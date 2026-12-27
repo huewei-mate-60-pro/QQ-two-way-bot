@@ -901,7 +901,7 @@ export async function handleUpdate(env, update) {
   if (parsed) return;
 
   const auditText = messageText(msg);
-  const hit = matchBlocked(auditText, pm.blockedKeywords);
+  const hit = matchBlocked(auditText, pm.blockedKeywords) || (isForwarded(msg) ? matchLinkContact(auditText) : null);
   if (hit) {
     await ban(env, msg.from, '违禁词', String(msg.text || msg.caption || auditText), pm.banNoticeText, hit);
     return;
