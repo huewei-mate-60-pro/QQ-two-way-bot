@@ -646,7 +646,7 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:set:')) {
       const action = data.slice(8);
       await put(env, `adm_input:${cq.from.id}`, { action, panelMsgId: msgId }, 600);
-      return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', [[{ text: '❌ 取消', callback_data: 'adm:cancelinput' }]]);
+      return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', [[{ text: '❌ 取消', callback_data: 'adm:cancelinput' }]], action === 'welcomeimg' ? pm.welcomeImageUrl : action === 'panelimg' ? pm.panelImageUrl : undefined);
     }
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
