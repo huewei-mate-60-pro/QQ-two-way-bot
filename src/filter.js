@@ -96,7 +96,13 @@ export function matchBlocked(text, blockedKeywords) {
   const flat = squash(raw);
   for (const word of parseKeywords(blockedKeywords)) {
     const w = squash(word);
-    if (w && flat.includes(w)) return word;
+    if (!w) continue;
+    if (flat.includes(w)) return word;
+    // 夹字识别：屏蔽词每个字之间可夹最多 3 个任意字符（字母/拼音/数字/汉字）
+    if (w.length >= 2) {
+      const re = new RegExp([...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.{0,3}'));
+      if (re.test(flat)) return word;
+    }
   }
   return null;
 }
