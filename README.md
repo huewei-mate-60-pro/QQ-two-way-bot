@@ -1,5 +1,7 @@
 # QQ 双向机器人
 
+中文 | [English](README_EN.md)
+
 Telegram 双向机器人，部署在 Cloudflare Workers。
 
 - 访客验证、屏蔽词拦截、自动封禁
