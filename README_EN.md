@@ -1,10 +1,18 @@
 # QQ Two-Way Bot
 
-A Telegram two-way bot deployed on Cloudflare Workers.
+[中文](README.md) | English
 
-- Visitor verification, blocked-word filtering, auto-ban
-- Admin button panel, all settings editable in Telegram
-- Auto-reply
+A Telegram two-way private-chat bot running on Cloudflare Workers. Visitors verify first, then their messages are forwarded to the admin chat, where the admin simply types to reply. Every setting is editable from the in-bot panel — no code changes needed.
+
+## Features
+
+- **Visitor verification**: quiz, emoji, sticker, image code, or curve-drag modes, or off; timeout means an automatic ban
+- **Blocked-word filtering**: any hit means an instant ban, including forwarded content and comments; pure-letter and single-digit messages are blocked too
+- **Blacklist management**: see the ban reason and original message in the panel, unban with one tap, effective immediately
+- **Admin panel**: blacklist, visitor stats, blocked words, verification, welcome text, auto-reply and more — all buttons, one single panel
+- **Auto-reply**: text, auto-delete delay and cooldown are all adjustable
+- **Dual-bot mode**: two bots share one panel with independent configs and blacklists; visitor messages are centralized into the first bot, and replies go out through the source bot
+- **Anti-misfire**: if a visitor has been silent for over 10 minutes, admin replies are held back and auto-deleted
 
 ## Install
 
@@ -13,7 +21,9 @@ git clone https://github.com/huewei-mate-60-pro/QQ-two-way-bot.git
 cd QQ-two-way-bot
 ```
 
-Create a KV namespace in Cloudflare, put its ID in `wrangler.toml`, fill in `ADMIN_IDS` (your Telegram numeric ID) and `BOT_USERNAME` (your bot username), then:
+1. Create a KV namespace in Cloudflare and put its ID in `wrangler.toml`
+2. Fill in `ADMIN_IDS` (your Telegram numeric ID) and `BOT_USERNAME` in `wrangler.toml`
+3. Set secrets and deploy:
 
 ```bash
 npx wrangler secret put BOT_TOKEN
@@ -21,8 +31,11 @@ npx wrangler secret put WEBHOOK_SECRET
 npx wrangler deploy
 ```
 
-After deploying, open `https://your-domain/setup?secret=your-WEBHOOK_SECRET` to set up the webhook.
+4. Open `https://your-domain/setup?secret=your-WEBHOOK_SECRET` to set up the webhook
+5. Send `/start` to your bot in Telegram to open the admin panel
+
+For dual-bot mode, also set `BOT_TOKEN2` and `BOT_USERNAME2`, then open `/setup2?secret=...`.
 
 ## Default configuration
 
-Quiz verification, 3-minute verification-free window, auto-reply on. Welcome text, blocked words and welcome image are empty by default; edit them in the panel. Settings are stored in Cloudflare KV, not in the repository.
+Quiz verification, a 3-minute sliding verification-free window, a 3-minute verification timeout ban, and auto-reply on. Welcome text, blocked words, welcome image and bot description are empty by default — fill them in from the panel. All settings live in Cloudflare KV, not in this repository, which contains no personal data.
