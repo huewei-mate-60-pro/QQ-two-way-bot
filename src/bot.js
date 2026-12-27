@@ -305,8 +305,8 @@ async function showSelector(env, chatId, editMsgId, arrivalTag) {
   const tag = arrivalTag === '2' ? '2' : '1';
   const cfgEnv = env.BOT_TOKEN2 ? envForTag(env, tag) : env;
   const { raw, pm } = await loadConfig(cfgEnv);
-  let img = await imageForDisplay(env, pm.welcomeImageUrl, tag);
-  if (img && img !== pm.welcomeImageUrl) { pm.welcomeImageUrl = img; await saveConfig(cfgEnv, raw, pm); }
+  let img = await imageForDisplay(env, pm.panelImageUrl || pm.welcomeImageUrl, tag);
+  if (img && pm.panelImageUrl && img !== pm.panelImageUrl) { pm.panelImageUrl = img; await saveConfig(cfgEnv, raw, pm); }
   img = await displayImage(env, img, tag, chatId);
   // 简介同步到当前机器人（子二之前没设置过，所以一个有一个没有）
   const desc = String(pm.botDescriptionText || pm.welcomeText || '').trim();
@@ -327,7 +327,7 @@ async function showSelector(env, chatId, editMsgId, arrivalTag) {
 async function showPanel(env, pm, chatId, editMsgId) {
   const text = (env.BOT_TOKEN2 ? `🤖 ${botName(env)}\n\n` : '') + '🏠 <b>你好，管理员！</b>\n点击下方按钮进入对应功能。';
   const markup = { inline_keyboard: env.BOT_TOKEN2 ? [...HOME_ROWS, [{ text: '⬅️ 返回选机器人', callback_data: 'adm:bots' }]] : HOME_ROWS };
-  const img = await displayImage(env, await imageForDisplay(env, pm.welcomeImageUrl, tagOf(env)), tagOf(env), chatId);
+  const img = await displayImage(env, await imageForDisplay(env, pm.panelImageUrl || pm.welcomeImageUrl, tagOf(env)), tagOf(env), chatId);
   if (editMsgId) {
     if (img) {
       const r = await tg(env, 'editMessageMedia', { chat_id: chatId, message_id: editMsgId, media: { type: 'photo', media: img, caption: text, parse_mode: 'HTML' }, reply_markup: markup });
