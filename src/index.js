@@ -8,7 +8,8 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/welcome-img' || url.pathname === '/welcome-img.jpg') {
       const tag = ['1', '2', 'selector'].includes(url.searchParams.get('bot')) ? url.searchParams.get('bot') : '1';
-      const got = await env.TOPIC_MAP.getWithMetadata(`welcome_img:${tag}`, { type: 'arrayBuffer' }).catch(() => null);
+      const kind = url.searchParams.get('kind') === 'panel' ? 'panel' : 'welcome';
+      const got = await env.TOPIC_MAP.getWithMetadata(`${kind}_img:${tag}`, { type: 'arrayBuffer' }).catch(() => null);
       if (!got?.value) return new Response('not found', { status: 404 });
       return new Response(got.value, { headers: { 'Content-Type': (got.metadata?.ct && got.metadata.ct !== 'application/octet-stream') ? got.metadata.ct : 'image/jpeg', 'Cache-Control': 'public, max-age=86400', 'Content-Length': String(got.value.byteLength) } });
     }

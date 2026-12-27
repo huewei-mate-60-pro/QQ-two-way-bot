@@ -231,7 +231,7 @@ function envForTag(env, tag) {
 }
 // file_id 不能跨机器人用：在子一换的图，子二聊天里发不出来（没图）。
 // 换图时把图片存进 KV，面板改用 Worker 自己的图片地址，两个机器人都能发。
-async function storeWelcomeImage(env, fileId, tag) {
+async function storeWelcomeImage(env, fileId, tag, kind = 'welcome') {
   if (!env.WORKER_ORIGIN || !fileId) return null;
   try {
     const info = await tg(env, 'getFile', { file_id: fileId });
@@ -243,8 +243,8 @@ async function storeWelcomeImage(env, fileId, tag) {
     if (!buf.byteLength || buf.byteLength > 20 * 1024 * 1024) return null;
     const ext = filePath.split('.').pop().toLowerCase();
     const ct = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[ext] || 'image/jpeg';
-    await kv(env).put(`welcome_img:${tag}`, buf, { metadata: { ct } });
-    return `${env.WORKER_ORIGIN}/welcome-img?bot=${tag}&v=${Date.now()}`;
+    await kv(env).put(`${kind}_img:${tag}`, buf, { metadata: { ct } });
+    return `${env.WORKER_ORIGIN}/welcome-img?bot=${tag}&kind=${kind}&v=${Date.now()}`;
   } catch { return null; }
 }
 async function imageForDisplay(env, img, tag) {
@@ -266,10 +266,11 @@ async function displayImage(env, img, ownerTag, chatId) {
   if (!v.includes('/welcome-img?')) return v;
   const ver = new URL(v).searchParams.get('v') || '0';
   const sendingTag = env.BOT_TOKEN2 && env.BOT_TOKEN === env.BOT_TOKEN2 ? '2' : '1';
-  const cacheKey = `welcome_img_file:${sendingTag}:${ownerTag}:${ver}`;
+  const kind = new URL(v).searchParams.get('kind') === 'panel' ? 'panel' : 'welcome';
+  const cacheKey = `${kind}_img_file:${sendingTag}:${ownerTag}:${ver}`;
   const cached = await get(env, cacheKey);
   if (cached) return cached;
-  const got = await kv(env).getWithMetadata(`welcome_img:${ownerTag}`, { type: 'arrayBuffer' }).catch(() => null);
+  const got = await kv(env).getWithMetadata(`${kind}_img:${ownerTag}`, { type: 'arrayBuffer' }).catch(() => null);
   if (!got?.value) return v;
   const up = await tgUpload(env, 'sendPhoto', { chat_id: chatId, disable_notification: true },
     'photo', new Blob([got.value], { type: got.metadata?.ct || 'image/jpeg' }), 'welcome.jpg');
@@ -410,7 +411,7 @@ async function section(env, pm, chatId, msgId, name) {
   }
   if (name === 'welcome') {
     return editPanel(env, chatId, msgId, `👋 <b>欢迎语</b>\n\n${esc(pm.welcomeText) || '（未设置）'}`,
-      [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换欢迎图（发图片给我）', callback_data: 'adm:set:welcomeimg' }]]);
+      [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换访客欢迎图', callback_data: 'adm:set:welcomeimg' }, { text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }]]);
   }
   if (name === 'autoreply') {
     return editPanel(env, chatId, msgId,
@@ -428,7 +429,7 @@ const PROMPTS = {
   addkw: '✏️ 发送要添加的屏蔽词', delkw: '✏️ 发送要删除的屏蔽词', welcome: '✏️ 发送新的欢迎语',
   autoreply: '✏️ 发送新的自动回复内容', vmins: '✏️ 发送免验证分钟数', vtimeout: '✏️ 发送验证超时分钟数',
   maxfail: '✏️ 发送最多失败次数', vpassdel: '✏️ 发送验证通过提示自动删除秒数（0=不删）', ardel: '✏️ 发送自动回复删除秒数', arcd: '✏️ 发送自动回复间隔分钟（0=每条都回）',
-  botdesc: '✏️ 发送新的机器人简介', bannotice: '✏️ 发送新的封禁提示', unban: '✏️ 发送要解封的 ID', welcomeimg: '🖼 直接发一张图片给我',
+  botdesc: '✏️ 发送新的机器人简介', bannotice: '✏️ 发送新的封禁提示', unban: '✏️ 发送要解封的 ID', welcomeimg: '🖼 直接发访客欢迎图给我', panelimg: '🖼 直接发面板图给我',
 };
 
 async function applyInput(env, raw, pm, action, msg) {
@@ -460,11 +461,14 @@ async function applyInput(env, raw, pm, action, msg) {
     case 'ardel': if (num >= 0) pm.autoReplyDeleteSec = num; break;
     case 'arcd': if (num >= 0) pm.autoReplyCooldownMinutes = num; break;
     case 'unban': await unbanUser(env, text); return '✅ 已解封'; // 只解当前选中机器人
-    case 'welcomeimg': {
+    case 'welcomeimg':
+    case 'panelimg': {
       const photo = msg.photo?.[msg.photo.length - 1];
       if (!photo) return '没收到图片';
-      const url = await storeWelcomeImage(env, photo.file_id, tagOf(env));
-      pm.welcomeImageUrl = url || photo.file_id;
+      const kind = action === 'panelimg' ? 'panel' : 'welcome';
+      const url = await storeWelcomeImage(env, photo.file_id, tagOf(env), kind);
+      if (kind === 'panel') pm.panelImageUrl = url || photo.file_id;
+      else pm.welcomeImageUrl = url || photo.file_id;
       break;
     }
     default: return null;
@@ -661,7 +665,7 @@ export async function handleUpdate(env, update) {
       await del(env, `adm_input:${uid}`);
       const done = await applyInput(env, raw, pm, pending.action, msg);
       await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id });
-      if (pending.panelMsgId) await editPanel(env, msg.chat.id, pending.panelMsgId, done || '✅ 已保存', [], pending.action === 'welcomeimg' ? pm.welcomeImageUrl : undefined);
+      if (pending.panelMsgId) await editPanel(env, msg.chat.id, pending.panelMsgId, done || '✅ 已保存', [], pending.action === 'welcomeimg' ? pm.welcomeImageUrl : pending.action === 'panelimg' ? pm.panelImageUrl : undefined);
       return;
     }
     if (text === '/start' || text.startsWith('/start ')) {
