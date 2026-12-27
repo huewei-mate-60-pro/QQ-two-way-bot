@@ -2685,11 +2685,9 @@ async function handleOwnerDmReply(env, requestOrigin, msg, config, parsed) {
       else reply = '⚠️ 请输入数字 ID';
     }
     await savePanelConfig(env, cfg).catch(() => {});
-    const sentIn = await tgCall(env, 'sendMessage', { chat_id: msg.chat.id, text: reply }).catch(() => null);
-    await new Promise((r) => setTimeout(r, 3000));
-    for (const mid of [admInputRaw?.panelMsgId, admInputRaw?.promptMsgId, msg.message_id, sentIn?.result?.message_id]) {
-      if (mid) await tgCall(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: mid }).catch(() => {});
-    }
+    const panelId = admInputRaw?.panelMsgId || admInputRaw?.promptMsgId;
+    if (panelId) await tgCall(env, 'editMessageText', { chat_id: msg.chat.id, message_id: panelId, text: reply, reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => {});
+    await tgCall(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id }).catch(() => {});
     return;
   }
   const replyToId = msg.reply_to_message?.message_id || null;
