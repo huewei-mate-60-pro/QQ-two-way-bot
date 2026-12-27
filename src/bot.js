@@ -629,7 +629,9 @@ export async function handleUpdate(env, update) {
     if (text === '/start' || text.startsWith('/start ')) {
       const prev = await get(env, `adm_panel:${msg.chat.id}:${arrivalTag}`);
       if (prev) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: Number(prev) });
-      await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id });
+      const prevStart = await get(env, `adm_start:${msg.chat.id}:${arrivalTag}`);
+      if (prevStart) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: Number(prevStart) });
+      await put(env, `adm_start:${msg.chat.id}:${arrivalTag}`, String(msg.message_id)); // 本次 /start 留着，下次再删
       return env.BOT_TOKEN2 ? showSelector(env, msg.chat.id, undefined, arrivalTag) : showPanel(env, pm, msg.chat.id);
     }
     // 回复访客：引用某条转发消息 -> 回那个访客；直接打字 -> 回最新访客。
