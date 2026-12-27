@@ -36,6 +36,13 @@ function squash(text) {
     .replace(/[\s\-_·.。!！?？,，;；:：'"“”‘’()（）[\]{}<>《》/\\|@#$%^&*+=~`]/g, '');
 }
 
+// 拼音匹配：屏蔽词转拼音后也在清洗文本里找（guanggao 命中 广告）
+const PINYIN = {租:'zu',赁:'lin',群:'qun',发:'fa',广:'guang',告:'gao',自:'zi',动:'dong',核:'he',心:'xin',业:'ye',务:'wu',能:'neng',量:'liang',流:'liu',竞:'jing',争:'zheng',全:'quan',手:'shou',批:'pi',免:'mian',费:'fei',转:'zhuan',账:'zhang',引:'yin',频:'pin',道:'dao',省:'sheng',效:'xiao',同:'tong',行:'hang',国:'guo',凤:'feng',楼:'lou',老:'lao',师:'shi',更:'geng',新:'xin',每:'mei',天:'tian',组:'zu',小:'xiao',程:'cheng',序:'xu',打:'da',扰:'rao',大:'da',额:'e',千:'qian',万:'wan',奖:'jiang',池:'chi',无:'wu',忧:'you',钱:'qian',私:'si',聊:'liao',球:'qiu',批:'pi',买:'mai',号:'hao',低:'di',价:'jia',营:'ying',销:'xiao',会:'hui',员:'yuan',活:'huo',看:'kan',片:'pian',机:'ji',场:'chang',稳:'wen',定:'ding',速:'su',收:'shou',藏:'cang',一:'yi',下:'xia',板:'ban',资:'zi',源:'yuan',极:'ji',搜:'sou',管:'guan',拉:'la',技:'ji',术:'shu',蚂:'ma',蚁:'yi',先:'xian',到:'dao',得:'de',最:'zui',运:'yun',代:'dai',付:'fu',时:'shi',高:'gao'};
+function toPinyin(w) {
+  let out = '';
+  for (const c of w) { if (PINYIN[c]) out += PINYIN[c]; else if (/[a-z0-9]/.test(c)) out += c; else return null; }
+  return out.length >= 4 ? out : null;
+}
 // 链接 / 联系方式：返回命中的类型，没命中 null。
 // @用户名和 t.me 类在 matchBlocked 里直接封禁；这里的其余类型供新访客扣留。
 export function matchLinkContact(text) {
@@ -98,6 +105,8 @@ export function matchBlocked(text, blockedKeywords) {
     const w = squash(word);
     if (!w) continue;
     if (flat.includes(w)) return word;
+    const py = toPinyin(w);
+    if (py && flat.includes(py)) return word;
     // 夹字识别：屏蔽词每个字之间可夹最多 3 个任意字符（字母/拼音/数字/汉字）
     if (w.length >= 2) {
       const re = new RegExp([...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.{0,3}'));
