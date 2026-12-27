@@ -2638,6 +2638,16 @@ async function handleOwnerDmReply(env, requestOrigin, msg, config, parsed) {
     const t = msg.reply_to_message.text;
     admInput = t.includes('添加的屏蔽词') ? 'addkw' : t.includes('删除的屏蔽词') ? 'delkw' : t.includes('欢迎语') ? 'welcome' : t.includes('自动回复') ? 'autoreply' : t.includes('分钟数') ? 'verify' : t.includes('解除封禁') ? 'unban' : null;
   }
+  if (admInput === 'welcomeimg' && msg.photo?.length) {
+    await env.TOPIC_MAP.delete(`adm_input:${uid}`).catch(() => {});
+    const cfg2 = await loadPanelConfig(env);
+    cfg2.pmBot.welcomeImageUrl = msg.photo[msg.photo.length - 1].file_id;
+    await savePanelConfig(env, cfg2).catch(() => {});
+    const panelId2 = admInputRaw?.panelMsgId || admInputRaw?.promptMsgId;
+    if (panelId2) { const e1 = await tgCall(env, 'editMessageCaption', { chat_id: msg.chat.id, message_id: panelId2, caption: '✅ 欢迎图已更新', reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => null); if (!e1?.ok) await tgCall(env, 'editMessageText', { chat_id: msg.chat.id, message_id: panelId2, text: '✅ 欢迎图已更新', reply_markup: { inline_keyboard: [[{ text: '⬅️ 返回', callback_data: 'adm:home' }]] } }).catch(() => {}); }
+    await tgCall(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id }).catch(() => {});
+    return;
+  }
   if (admInput && msg.text) {
     await env.TOPIC_MAP.delete(`adm_input:${uid}`).catch(() => {});
     const cfg = await loadPanelConfig(env);
@@ -3009,7 +3019,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
           maxfail: '✏️ 发验证最多失败次数（数字）',
           cooldown: '✏️ 发冷却分钟（数字）',
           retention: '✏️ 发聊天记录保留天数（数字，0=不清理）',
-          welcomeimg: '✏️ 发欢迎图链接（URL）',
+          welcomeimg: '✏️ 直接发一张图片给我，就设为欢迎图',
           botdesc: '✏️ 发机器人简介（资料页它能做什么那里）',
           verify: '✏️ 发免验证分钟数（数字）',
           unban: '✏️ 发要解除封禁的访客 ID（数字）',
@@ -3037,8 +3047,8 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       text = `🔤 <b>屏蔽词</b>\n\n${escapeHtml(config.pmBot.blockedKeywords || '（未设置）')}\n\n另：纯字母或单个数字消息也会被屏蔽。学习模式：根据你封禁/回复的记录自动拦截广告。`;
       markup = { inline_keyboard: [[{ text: '➕ 添加', callback_data: 'adm:set:addkw' }, { text: '➖ 删除', callback_data: 'adm:set:delkw' }], [{ text: `🧠 学习模式：${config.pmBot.smartFilter?.aiLearning !== false ? '开' : '关'}`, callback_data: 'adm:toggle:ai' }]] };
     } else if (data === 'adm:welcome') {
-      text = `👋 <b>当前欢迎语</b>\n\n${escapeHtml(config.pmBot.welcomeText || '（未设置）')}\n\n🖼 欢迎图：${escapeHtml(config.pmBot.welcomeImageUrl || '（未设置）')}`;
-      markup = { inline_keyboard: [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 改欢迎图链接', callback_data: 'adm:set:welcomeimg' }]] };
+      text = `👋 <b>当前欢迎语</b>\n\n${escapeHtml(config.pmBot.welcomeText || '（未设置）')}`;
+      markup = { inline_keyboard: [[{ text: '✏️ 修改欢迎语', callback_data: 'adm:set:welcome' }], [{ text: '🖼 换欢迎图（发图片给我）', callback_data: 'adm:set:welcomeimg' }]] };
     } else if (data === 'adm:verify') {
       const mins = Math.round(Number(config.pmBot.verifiedDays || 30) * 1440);
       text = `🛡️ <b>验证设置</b>\n\n模式：${escapeHtml(config.pmBot.verificationMode || 'emoji')}\n免验证时间：${mins} 分钟（对方发消息刷新，间隔超过则重新验证）\n验证超时：${Number(config.pmBot.verifyTimeoutMinutes ?? 3)} 分钟\n最多失败：${Number(config.pmBot.maxVerifyFailures ?? 3)} 次`;
@@ -3066,7 +3076,7 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       ] };
     } else if (data === 'adm:more') {
       const pm = config.pmBot;
-      text = `⚙️ <b>更多设置</b>\n\n欢迎图：${escapeHtml(pm.welcomeImageUrl || '（未设置）')}\n机器人简介：${escapeHtml(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`;
+      text = `⚙️ <b>更多设置</b>\n\n机器人简介：${escapeHtml(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`;
       const tgl = (label, key, def=true) => ({ text: `${(pm[key] === undefined ? def : pm[key]) ? '✅' : '⬜'} ${label}`, callback_data: `adm:toggle:cfg:${key}` });
       markup = { inline_keyboard: [
         [{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }],
