@@ -73,8 +73,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.match(challenge[0].body.text, /请完成验证/);
   assert.ok(challenge[0].url.includes(`/bot${tok}/`), `bot${tag} must use its own token`);
   const buttons = challenge[0].body.reply_markup.inline_keyboard[0];
-  assert.equal(buttons.length, 4);
-  assert.equal(new Set(buttons.map((b) => b.callback_data)).size, 4, 'options must be unique');
+  assert.equal(buttons.length, tag === '2' ? 3 : 4); // 曲线拖动是 1→2→3 三个按钮
+  assert.equal(new Set(buttons.map((b) => b.callback_data)).size, buttons.length, 'options must be unique');
   assert.ok([...store.keys()].some((k) => k.startsWith('chal:')), 'challenge stored');
   assert.ok(store.has(`startuser:${tag}:${VISITOR}`), 'startuser scoped by bot tag');
   assert.ok([...store.keys()].some((k) => k.startsWith(`chal:${tag}:`)), 'chal scoped by bot tag');

@@ -105,18 +105,31 @@ export async function ban(env, user, reason, preview, notice, hit) {
 const EMOJIS = ['🍎', '🍌', '🍇', '🍓', '🍒', '🥝', '🍑', '🍍'];
 function makeChallenge(mode) {
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  if (mode === 'emoji' || mode === 'sticker_quiz') {
+  if (mode === 'emoji') {
     const answer = pick(EMOJIS);
     const opts = new Set([answer]);
     while (opts.size < 4) opts.add(pick(EMOJIS));
     return { prompt: `请选择 ${answer}`, options: [...opts].sort(() => Math.random() - 0.5), answer };
   }
+  if (mode === 'sticker_quiz') {
+    const pairs = [['🐶', '小狗'], ['🐱', '小猫'], ['🐸', '青蛙'], ['🦆', '鸭子'], ['🐷', '小猪'], ['🦊', '狐狸']];
+    const [face, answer] = pick(pairs);
+    const opts = new Set([answer]);
+    while (opts.size < 4) opts.add(pick(pairs)[1]);
+    return { prompt: `${face}\n上图是什么？请选择`, options: [...opts].sort(() => Math.random() - 0.5), answer };
+  }
   if (mode === 'image_code') {
     const code = String(Math.floor(1000 + Math.random() * 9000));
-    const opts = [code, String(Math.floor(1000 + Math.random() * 9000)), String(Math.floor(1000 + Math.random() * 9000)), String(Math.floor(1000 + Math.random() * 9000))];
-    return { prompt: `验证码：${code.split('').join(' ')}，请选择`, options: [...new Set(opts)], answer: code };
+    const opts = new Set([code]);
+    while (opts.size < 4) opts.add(String(Math.floor(1000 + Math.random() * 9000)));
+    const styled = code.split('').map((d) => '０１２３４５６７８９'[Number(d)]).join(' ');
+    return { prompt: `验证码：【 ${styled} 】\n请选择相同的数字`, options: [...opts].sort(() => Math.random() - 0.5), answer: code };
   }
-  // quiz / curve_drag 都用算术问答
+  if (mode === 'curve_drag') {
+    // 曲线拖动的按钮版：按顺序依次点 1 → 2 → 3
+    return { prompt: '请按顺序依次点击：1 → 2 → 3', options: ['2', '3', '1'], answer: '1,2,3', sequence: true };
+  }
+  // quiz 算术问答
   const a = 2 + Math.floor(Math.random() * 18);
   const b = 2 + Math.floor(Math.random() * 18);
   const answer = String(a + b);
@@ -130,7 +143,13 @@ async function startChallenge(env, pm, msg) {
   const ch = makeChallenge(pm.verificationMode);
   const expiresAt = Date.now() + pm.verifyTimeoutMinutes * 60000;
   const dbId = env.BOT_TOKEN2 ? `${tagOf(env)}:${id}` : id;
-  await put(env, `chal:${dbId}`, { uid, answer: ch.answer, failures: 0, expiresAt, startMsgId: msg.message_id, tag: tagOf(env) }, pm.verifyTimeoutMinutes * 60 + 120);
+  const prevId = await get(env, scopedKey(env, 'chaluser', uid));
+  if (prevId && prevId !== dbId) {
+    await del(env, `chal:${prevId}`);
+    if (env.DB) { await ensureTables(env); await d1(env, 'DELETE FROM chal_index WHERE verify_id=?', prevId); }
+  }
+  await put(env, scopedKey(env, 'chaluser', uid), dbId, pm.verifyTimeoutMinutes * 60 + 120);
+  await put(env, `chal:${dbId}`, { uid, answer: ch.answer, sequence: !!ch.sequence, progress: 0, failures: 0, expiresAt, startMsgId: msg.message_id, tag: tagOf(env) }, pm.verifyTimeoutMinutes * 60 + 120);
   if (env.DB) { await ensureTables(env); await d1(env, 'INSERT OR REPLACE INTO chal_index VALUES (?,?,?)', dbId, uid, expiresAt); }
   const mins = Math.round(pm.verifiedDays * 1440);
   await tg(env, 'sendMessage', {
@@ -144,9 +163,22 @@ async function answerChallenge(env, pm, cq, dbId, choice) {
   const state = await getJSON(env, `chal:${dbId}`);
   if (!state || String(cq.from.id) !== state.uid) return;
   const chalEnv = env.BOT_TOKEN2 ? envForTag(env, state.tag === '2' ? '2' : '1') : env;
+  if (state.sequence) {
+    const steps = String(state.answer).split(',');
+    if (choice === steps[state.progress || 0]) {
+      state.progress = (state.progress || 0) + 1;
+      if (state.progress < steps.length) {
+        await put(env, `chal:${dbId}`, state, 600);
+        await tg(chalEnv, 'answerCallbackQuery', { callback_query_id: cq.id, text: `对了，继续点 ${steps[state.progress]}` });
+        return;
+      }
+      choice = state.answer; // 全部点对，走下面通过流程
+    }
+  }
   if (choice === state.answer) {
     await del(env, `chal:${dbId}`);
-    if (env.DB) await d1(env, 'DELETE FROM chal_index WHERE verify_id=?', dbId);
+    await del(env, scopedKey(chalEnv, 'chaluser', state.uid));
+    if (env.DB) await d1(env, 'DELETE FROM chal_index WHERE user_id=?', String(state.uid));
     const ttl = Math.max(60, Math.round(pm.verifiedDays * 86400));
     await put(env, scopedKey(chalEnv, 'verified', state.uid), '1', ttl); // 只免本机器人验证
     if (cq.message?.message_id) await tg(chalEnv, 'deleteMessage', { chat_id: cq.message.chat.id, message_id: cq.message.message_id });
@@ -713,7 +745,9 @@ export async function handleScheduled(env) {
     const expired = await d1(env, 'SELECT verify_id,user_id FROM chal_index WHERE expires_at<=? LIMIT 100', now);
     for (const r of expired?.results || []) {
       const chal = await getJSON(env, `chal:${r.verify_id}`);
-      if (chal) {
+      const chalTag = chal?.tag === '2' ? '2' : '1';
+      const alreadyVerified = await get(env, scopedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, 'verified', r.user_id));
+      if (chal && !alreadyVerified) {
         const tag = chal.tag === '2' ? '2' : '1';
         await ban(env.BOT_TOKEN2 ? envForTag(env, tag) : env, { id: r.user_id }, '验证超时', '', '🚫 验证超时，已封禁');
         await del(env, `chal:${r.verify_id}`);
