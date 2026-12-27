@@ -10,6 +10,8 @@ function squash(text) {
 export function matchBlocked(text, blockedKeywords) {
   const raw = String(text || '').trim();
   if (!raw) return null;
+  if (/@[A-Za-z0-9_]{3,}/.test(raw)) return '@用户名';
+  if (/(t\.me|telegram\.me)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
   if (/^[A-Za-z]+$/.test(raw)) return raw;
   if (/^[0-9]$/.test(raw)) return raw;
   const flat = squash(raw);
