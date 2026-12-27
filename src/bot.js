@@ -914,7 +914,7 @@ export async function handleUpdate(env, update) {
   // 已验证访客频率限制 40 条/分钟，超限丢弃
   if (await rateLimited(env, scopedKey(env, 'msgrate', uid), 40, 60000)) return;
 
-  // 新访客观察：验证后前 3 条或 24 小时内，含链接/转发/联系方式的扣留不转发
+  // 新访客观察：验证后前 3 条或 24 小时内，含链接/转发/联系方式的直接封禁
   //（@用户名和 t.me 已在上面直接封禁；信任访客不扣留）
   let visitor = await getJSON(env, scopedKey(env, 'visitor', uid));
   if (!visitor && pm.verificationMode === 'off' && !trusted) {
@@ -927,16 +927,8 @@ export async function handleUpdate(env, update) {
     visitor.count = (visitor.count || 0) + 1;
     await put(env, scopedKey(env, 'visitor', uid), visitor);
     if (risky && inObservation) {
-      const fwdEnv = env.BOT_TOKEN2 ? envForTag(env, '1') : env;
-      for (const adminId of adminIds(env)) {
-        await tg(fwdEnv, 'sendMessage', {
-          chat_id: Number(adminId),
-          text: `🛑 新访客消息已扣留（${esc(risky)}）\n👤 ${esc(msg.from.first_name || '')} (<code>${esc(uid)}</code>)\n${esc(String(msg.text || msg.caption || '').slice(0, 300))}`,
-          parse_mode: 'HTML',
-          reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${arrivalTag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${arrivalTag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${arrivalTag}:${uid}` }]] },
-        });
-      }
-      return; // 不转发、不自动回复
+      await ban(env, msg.from, '新访客风险', messageText(msg), pm.banNoticeText, risky);
+      return; // 直接封禁，不转发、不自动回复
     }
   }
 

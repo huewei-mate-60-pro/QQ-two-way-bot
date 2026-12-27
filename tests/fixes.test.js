@@ -124,7 +124,7 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   store.set(`verified:${VISITOR}`, '1');
   store.set(`visitor:${VISITOR}`, JSON.stringify({ firstAt: Date.now(), count: 0 }));
   await handleUpdate(env, msg(VISITOR, '看这个 example.com', 12));
-  assert.ok(sendsTo(calls, ADMIN).some((c) => /扣留/.test(c.body.text)), 'held notice to admin');
+  assert.ok(store.has(`banned:${VISITOR}`), 'new visitor link banned');
   assert.equal(sendsTo(calls, VISITOR).filter((c) => c.body.text === '收到').length, 0, 'no auto-reply when held');
   calls.length = 0;
   await handleUpdate(env, {
@@ -133,7 +133,7 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
       text: '转发内容', forward_origin: { type: 'channel', chat: { title: '新闻' } },
     },
   });
-  assert.ok(sendsTo(calls, ADMIN).some((c) => /扣留/.test(c.body.text)), 'forwarded held in observation');
+  assert.ok(store.has(`banned:${VISITOR}`), 'forwarded banned in observation');
   console.log('new visitor observation ok');
 }
 
