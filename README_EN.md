@@ -39,3 +39,7 @@ For dual-bot mode, also set `BOT_TOKEN2` and `BOT_USERNAME2`, then open `/setup2
 ## Default configuration
 
 Quiz verification, a 3-minute sliding verification-free window, a 3-minute verification timeout ban, and auto-reply on. Welcome text, blocked words, welcome image and bot description are empty by default — fill them in from the panel. All settings live in Cloudflare KV, not in this repository, which contains no personal data.
+
+## License
+
+[MIT](LICENSE) © huewei-mate-60-pro. Please keep the attribution.
