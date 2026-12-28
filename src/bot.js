@@ -449,13 +449,13 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     const per = 10; const pages = Math.max(1, Math.ceil(ids.length / per)); page = Math.min(Math.max(0, page), pages - 1);
     const pageIds = ids.slice(page * per, page * per + per);
     const lines = [];
-    for (const id of pageIds) {
+    for (const [i, id] of pageIds.entries()) {
       const log = (await getJSON(env, scopedKey(env, 'blockedlog', id))) || logs[id];
-      if (!log) { lines.push(`<code>${esc(id)}</code> 无记录`); continue; }
+      if (!log) { lines.push(`${page * per + i + 1}. <code>${esc(id)}</code> 无记录`); continue; }
       const head = log.reason === '违禁词' ? '触发屏蔽词' : (log.reason || '封禁');
       const who = [log.name, log.username ? `@${log.username}` : ''].filter(Boolean).join(' ');
       const preview = String(log.preview || '').slice(0, 300);
-      lines.push(`${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
+      lines.push(`${page * per + i + 1}. ${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
     const rows = pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }]);
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:banned:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:banned:' + page }, { text: '下一页 ➡️', callback_data: `adm:banned:${Math.min(pages - 1, page + 1)}` }]);
