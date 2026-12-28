@@ -434,7 +434,7 @@ async function editPanel(env, chatId, msgId, text, rows, img) {
   await tg(env, 'editMessageText', { chat_id: chatId, message_id: msgId, text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: markup });
 }
 
-async function section(env, pm, chatId, msgId, name) {
+async function section(env, pm, chatId, msgId, name, page = 0) {
   if (name === 'banned') {
     const ids = await bannedIds(env); // 只列当前选中机器人，读索引不读 list（list 有延迟）
     let logs = {};
@@ -446,8 +446,10 @@ async function section(env, pm, chatId, msgId, name) {
       for (const row of r?.results || []) if (!logs[row.uid]) logs[row.uid] = row;
     }
     // 每人一行：id + 封禁原因 + 原文，如 触发屏蔽词: 原文（KV 记录优先，D1 旧记录兜底）
+    const per = 10; const pages = Math.max(1, Math.ceil(ids.length / per)); page = Math.min(Math.max(0, page), pages - 1);
+    const pageIds = ids.slice(page * per, page * per + per);
     const lines = [];
-    for (const id of ids) {
+    for (const id of pageIds) {
       const log = (await getJSON(env, scopedKey(env, 'blockedlog', id))) || logs[id];
       if (!log) { lines.push(`<code>${esc(id)}</code> 无记录`); continue; }
       const head = log.reason === '违禁词' ? '触发屏蔽词' : (log.reason || '封禁');
@@ -455,7 +457,8 @@ async function section(env, pm, chatId, msgId, name) {
       const preview = String(log.preview || '').slice(0, 300);
       lines.push(`${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
-    const rows = ids.slice(0, 20).map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }]);
+    const rows = pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }]);
+    if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:banned:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:banned:' + page }, { text: '下一页 ➡️', callback_data: `adm:banned:${Math.min(pages - 1, page + 1)}` }]);
     return editPanel(env, chatId, msgId, `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   if (name === 'stats') {
@@ -797,6 +800,7 @@ export async function handleUpdate(env, update) {
       await put(env, `adm_input:${cq.from.id}`, { action, panelMsgId: msgId }, 600);
       return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', [[{ text: '❌ 取消', callback_data: 'adm:cancelinput' }]], action === 'welcomeimg' ? pm.welcomeImageUrl : action === 'panelimg' ? pm.panelImageUrl : undefined);
     }
+    if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
     return;
