@@ -463,7 +463,7 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     }
     const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], ...pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:banned:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:banned:' + page }, { text: '下一页 ➡️', callback_data: `adm:banned:${Math.min(pages - 1, page + 1)}` }]);
-    return editPanel(env, chatId, msgId, `📋 <b>名单 · 黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
+    return editPanel(env, chatId, msgId, `🌈 <b>彩名单 · 黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   if (name === 'stats') {
     const prefix = scopedPrefix(env, 'startuser');
@@ -518,7 +518,7 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     const pages = Math.max(1, Math.ceil(ids.length / 5));
     const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], [{ text: '➕ 添加白名单', callback_data: 'adm:set:addtrust' }], ...ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 移除 ${id}`, callback_data: `adm:untrust:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:trusted:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:trusted:' + page }, { text: '下一页 ➡️', callback_data: `adm:trusted:${Math.min(pages - 1, page + 1)}` }]);
-    return editPanel(env, chatId, msgId, `📋 <b>名单 · 白名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
+    return editPanel(env, chatId, msgId, `🌈 <b>彩名单 · 白名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   // more
   return editPanel(env, chatId, msgId,
