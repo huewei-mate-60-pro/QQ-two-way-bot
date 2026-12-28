@@ -466,15 +466,17 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     return editPanel(env, chatId, msgId, `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   if (name === 'stats') {
-    const prefix = scopedPrefix(env, 'startuser'); // 只统计当前选中机器人
-    const list = await kv(env).list({ prefix, limit: 100 }).catch(() => null);
+    const prefix = scopedPrefix(env, 'startuser');
+    const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null);
     const ids = (list?.keys || []).map((k) => k.name.slice(prefix.length));
-    const lines = [];
-    for (const id of ids.slice(0, 30)) {
-      const v = await getJSON(env, scopedKey(env, 'startuser', id));
-      lines.push(`${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)${v?.at ? `\n🕐 /start 时间：${fmtTime(v.at)}` : ''}`);
-    }
-    return editPanel(env, chatId, msgId, `👥 <b>访客统计</b>\n\n点了 /start 的人：${ids.length} 人\n\n${lines.join('\n') || '暂无'}`, []);
+    const recs = [];
+    for (const id of ids) recs.push({ id, v: await getJSON(env, scopedKey(env, 'startuser', id)) });
+    recs.sort((a, b) => Number(b.v?.at || 0) - Number(a.v?.at || 0));
+    const per = 5; const pages = Math.max(1, Math.ceil(recs.length / per)); page = Math.min(Math.max(0, page), pages - 1);
+    const lines = recs.slice(page * per, page * per + per).map(({ id, v }, i) =>
+      `${page * per + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)${v?.at ? `\n🕐 /start 时间：${fmtTime(v.at)}` : ''}`);
+    const rows = pages > 1 ? [[{ text: '⬅️ 上一页', callback_data: `adm:stats:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:stats:' + page }, { text: '下一页 ➡️', callback_data: `adm:stats:${Math.min(pages - 1, page + 1)}` }]] : [];
+    return editPanel(env, chatId, msgId, `👥 <b>访客统计</b>\n\n点了 /start 的人：${ids.length} 人\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   if (name === 'keywords') {
     const words = parseKeywords(pm.blockedKeywords);
@@ -805,6 +807,7 @@ export async function handleUpdate(env, update) {
       return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', [[{ text: '❌ 取消', callback_data: 'adm:cancelinput' }]], action === 'welcomeimg' ? pm.welcomeImageUrl : action === 'panelimg' ? pm.panelImageUrl : undefined);
     }
     if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
+    if (data.startsWith('adm:stats:')) return section(env, pm, chatId, msgId, 'stats', Number(data.slice(10)) || 0);
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
     return;
