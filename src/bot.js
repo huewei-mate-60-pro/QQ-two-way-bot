@@ -446,7 +446,7 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
       for (const row of r?.results || []) if (!logs[row.uid]) logs[row.uid] = row;
     }
     // 每人一行：id + 封禁原因 + 原文，如 触发屏蔽词: 原文（KV 记录优先，D1 旧记录兜底）
-    const per = 10; const pages = Math.max(1, Math.ceil(ids.length / per)); page = Math.min(Math.max(0, page), pages - 1);
+    const per = 5; const pages = Math.max(1, Math.ceil(ids.length / per)); page = Math.min(Math.max(0, page), pages - 1);
     const pageIds = ids.slice(page * per, page * per + per);
     const lines = [];
     for (const [i, id] of pageIds.entries()) {
