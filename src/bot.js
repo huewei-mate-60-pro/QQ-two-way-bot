@@ -881,8 +881,8 @@ export async function handleUpdate(env, update) {
     }
     if (parsed && isOurCommand(env, arrivalTag, parsed)) {
       if (['ban', 'unban', 'trust', 'untrust'].includes(parsed.cmd)) {
-        let target = null;
-        if (msg.reply_to_message?.message_id) {
+        let target = null; let quoted = false;
+        if (msg.reply_to_message?.message_id) { quoted = true;
           target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
           if (!target?.uid) {
             const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
@@ -916,8 +916,8 @@ export async function handleUpdate(env, update) {
     }
     // 回复访客：引用某条转发消息 -> 回那个访客；直接打字 -> 回最新访客。
     // 都用访客来源机器人的 token 发，访客在哪个机器人聊就收到哪个机器人的回复。
-    let target = null;
-    if (msg.reply_to_message?.message_id) {
+    let target = null; let quoted = false;
+    if (msg.reply_to_message?.message_id) { quoted = true;
       target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
       if (!target?.uid) { // 旧转发消息没映射时，从表头文字里抠 id
         const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
@@ -930,7 +930,7 @@ export async function handleUpdate(env, update) {
     const replyEnv = env.BOT_TOKEN2 ? envForTag(env, tag) : env;
     // 超过 10 分钟没往来就不再发给访客，提示管理员（防误发给旧访客）
     const lastAct = Number(await get(env, scopedKey(replyEnv, 'lastact', target.uid))) || 0;
-    if (!lastAct || Date.now() - lastAct > 10 * 60000) {
+    if (!quoted && (!lastAct || Date.now() - lastAct > 10 * 60000)) { // 引用选中某人时不受10分钟限制
       await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id });
       await sendAndExpire(env, msg.chat.id, '已超过10分钟未往来，消息未发送', 5);
       return;
