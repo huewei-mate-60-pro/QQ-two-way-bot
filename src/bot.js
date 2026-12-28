@@ -453,7 +453,7 @@ async function section(env, pm, chatId, msgId, name) {
       const head = log.reason === '违禁词' ? '触发屏蔽词' : (log.reason || '封禁');
       const who = [log.name, log.username ? `@${log.username}` : ''].filter(Boolean).join(' ');
       const preview = String(log.preview || '').slice(0, 300);
-      lines.push(`${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${preview ? `: ${esc(preview)}` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
+      lines.push(`${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
     const rows = ids.slice(0, 20).map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }]);
     return editPanel(env, chatId, msgId, `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
