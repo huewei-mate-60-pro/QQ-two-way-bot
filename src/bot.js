@@ -270,7 +270,7 @@ async function answerChallenge(env, pm, cq, dbId, choiceIdx) {
 
 // ---------- 管理员面板 ----------
 const HOME_ROWS = [
-  [{ text: '📋 名单', callback_data: 'adm:banned' }, { text: '👥 访客统计', callback_data: 'adm:stats' }],
+  [{ text: '🌸 花名单', callback_data: 'adm:banned' }, { text: '👥 访客统计', callback_data: 'adm:stats' }],
   [{ text: '🔤 屏蔽词', callback_data: 'adm:keywords' }, { text: '🛡️ 验证设置', callback_data: 'adm:verify' }],
   [{ text: '👋 欢迎语', callback_data: 'adm:welcome' }, { text: '💬 自动回复', callback_data: 'adm:autoreply' }],
   [{ text: '⚙️ 更多设置', callback_data: 'adm:more' }],
