@@ -446,6 +446,10 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
       for (const row of r?.results || []) if (!logs[row.uid]) logs[row.uid] = row;
     }
     // 每人一行：id + 封禁原因 + 原文，如 触发屏蔽词: 原文（KV 记录优先，D1 旧记录兜底）
+    // 按封禁时间最新在前
+    const times = {};
+    for (const id of ids) { const l = (await getJSON(env, scopedKey(env, 'blockedlog', id))) || logs[id]; times[id] = Number(l?.at || l?.created_at || 0); }
+    ids.sort((a, b) => times[b] - times[a]);
     const per = 5; const pages = Math.max(1, Math.ceil(ids.length / per)); page = Math.min(Math.max(0, page), pages - 1);
     const pageIds = ids.slice(page * per, page * per + per);
     const lines = [];
