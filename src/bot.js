@@ -506,10 +506,24 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
       [[{ text: '开关', callback_data: 'adm:toggle:autoreply' }, { text: '✏️ 改内容', callback_data: 'adm:set:autoreply' }],
        [{ text: '改删除秒数', callback_data: 'adm:set:ardel' }, { text: '改间隔分钟', callback_data: 'adm:set:arcd' }]]);
   }
+  if (name === 'trusted') {
+    const prefix = scopedPrefix(env, 'trusted');
+    const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null);
+    const ids = (list?.keys || []).map((k) => k.name.slice(prefix.length));
+    const lines = [];
+    for (const [i, id] of ids.slice(page * 5, page * 5 + 5).entries()) {
+      const v = await getJSON(env, scopedKey(env, 'startuser', id));
+      lines.push(`${page * 5 + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
+    }
+    const pages = Math.max(1, Math.ceil(ids.length / 5));
+    const rows = ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 取消信任 ${id}`, callback_data: `adm:untrust:${id}` }]);
+    if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:trusted:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:trusted:' + page }, { text: '下一页 ➡️', callback_data: `adm:trusted:${Math.min(pages - 1, page + 1)}` }]);
+    return editPanel(env, chatId, msgId, `🤝 <b>信任名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
+  }
   // more
   return editPanel(env, chatId, msgId,
     `⚙️ <b>更多设置</b>\n\n机器人简介：${esc(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`,
-    [[{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }], [{ text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }]]);
+    [[{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }], [{ text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }], [{ text: '🤝 信任名单', callback_data: 'adm:trusted' }]]);
 }
 
 const PROMPTS = {
@@ -808,7 +822,9 @@ export async function handleUpdate(env, update) {
     }
     if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
     if (data.startsWith('adm:stats:')) return section(env, pm, chatId, msgId, 'stats', Number(data.slice(10)) || 0);
-    const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more' }[data];
+    if (data.startsWith('adm:trusted:')) return section(env, pm, chatId, msgId, 'trusted', Number(data.slice(12)) || 0);
+    if (data.startsWith('adm:untrust:')) { await del(env, scopedKey(env, 'trusted', data.slice(12))); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已取消信任', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted'); }
+    const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more', 'adm:trusted': 'trusted' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
     return;
   }
