@@ -164,12 +164,12 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   console.log('edited guard ok');
 }
 
-// 9) 频率限制 6/分钟
+// 9) 频率限制 3/5秒
 {
   const { env, calls, store } = makeEnv({ autoReplyEnabled: false });
   store.set(`verified:${VISITOR}`, '1');
-  for (let i = 0; i < 7; i++) await handleUpdate(env, msg(VISITOR, `消息${i}`, 100 + i));
-  assert.equal(sendsTo(calls, ADMIN).length, 6, '7th dropped');
+  for (let i = 0; i < 4; i++) await handleUpdate(env, msg(VISITOR, `消息${i}`, 100 + i));
+  assert.equal(sendsTo(calls, ADMIN).length, 3, '4th dropped');
   console.log('rate limit ok');
 }
 
