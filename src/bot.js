@@ -116,7 +116,7 @@ export async function ban(env, user, reason, preview, notice, hit) {
   await put(env, bannedKey(env, user.id), '1');
   await updateBannedIndex(env, user.id, true);
   await del(env, scopedKey(env, 'verified', user.id)); // 只清本机器人的免验证
-  await del(env, scopedKey(env, 'trusted', user.id)); // 封禁同时撤销永久信任
+  await setTrusted(env, user.id, false); // 封禁同时撤销永久信任
   await recordBlocked(env, user, reason, preview, hit);
   if (notice) await tg(env, 'sendMessage', { chat_id: Number(user.id), text: notice });
 }
@@ -434,6 +434,13 @@ async function editPanel(env, chatId, msgId, text, rows, img) {
   await tg(env, 'editMessageText', { chat_id: chatId, message_id: msgId, text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: markup });
 }
 
+async function trustedIds(env) { return (await getJSON(env, scopedKey(env, 'trustedindex', 'all'))) || []; }
+async function setTrusted(env, uid, on) {
+  if (on) await put(env, scopedKey(env, 'trusted', uid), '1'); else await del(env, scopedKey(env, 'trusted', uid));
+  const ids = await trustedIds(env);
+  const next = on ? (ids.includes(String(uid)) ? ids : [...ids, String(uid)]) : ids.filter((x) => x !== String(uid));
+  await put(env, scopedKey(env, 'trustedindex', 'all'), next);
+}
 async function section(env, pm, chatId, msgId, name, page = 0) {
   if (name === 'banned') {
     const ids = await bannedIds(env); // 只列当前选中机器人，读索引不读 list（list 有延迟）
@@ -507,9 +514,8 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
        [{ text: '改删除秒数', callback_data: 'adm:set:ardel' }, { text: '改间隔分钟', callback_data: 'adm:set:arcd' }]]);
   }
   if (name === 'trusted') {
-    const prefix = scopedPrefix(env, 'trusted');
-    const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null);
-    const ids = (list?.keys || []).map((k) => k.name.slice(prefix.length));
+    let ids = await trustedIds(env);
+    if (!ids.length) { const prefix = scopedPrefix(env, 'trusted'); const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null); ids = (list?.keys || []).map((k) => k.name.slice(prefix.length)).filter((x) => !x.startsWith('index')); if (ids.length) await put(env, scopedKey(env, 'trustedindex', 'all'), ids); }
     const lines = [];
     for (const [i, id] of ids.slice(page * 5, page * 5 + 5).entries()) {
       const v = await getJSON(env, scopedKey(env, 'startuser', id));
@@ -567,7 +573,7 @@ async function applyInput(env, raw, pm, action, msg) {
       if (action === 'arcd') pm.autoReplyCooldownMinutes = num;
       break;
     }
-    case 'addtrust': { const id = text.replace(/\D/g, ''); if (!id) return '⚠️ 请输入有效 ID'; await put(env, scopedKey(env, 'trusted', id), '1'); return '✅ 已加入白名单'; }
+    case 'addtrust': { const id = text.replace(/\D/g, ''); if (!id) return '⚠️ 请输入有效 ID'; await setTrusted(env, id, true); return '✅ 已加入白名单'; }
     case 'unban': await unbanUser(env, text); return '✅ 已解封'; // 只解当前选中机器人
     case 'welcomeimg':
     case 'panelimg': {
@@ -735,7 +741,7 @@ export async function handleUpdate(env, update) {
       await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '仅限管理员', show_alert: true });
       return;
     }
-    if (!data.startsWith('adm:unban:') && !data.startsWith('adm:ban:') && !data.startsWith('adm:trust:') && data !== 'adm:cancelinput') await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
+    if (!data.startsWith('adm:unban:') && !data.startsWith('adm:ban:') && !data.startsWith('adm:trust:') && !data.startsWith('adm:untrust:') && data !== 'adm:cancelinput') await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
     const chatId = cq.message?.chat?.id;
     const msgId = cq.message?.message_id;
     if (data.startsWith('adm:ban:')) {
@@ -750,7 +756,7 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:trust:')) {
       const [, , trustTag, trustUid] = data.split(':');
       const trustEnv = env.BOT_TOKEN2 ? envForTag(env, trustTag) : env;
-      await put(env, scopedKey(trustEnv, 'trusted', trustUid), '1'); // 永久信任，不被免验证覆盖
+      await setTrusted(trustEnv, trustUid, true); // 永久信任，不被免验证覆盖
       await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已设为永久信任', show_alert: true });
       return;
     }
@@ -824,7 +830,7 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
     if (data.startsWith('adm:stats:')) return section(env, pm, chatId, msgId, 'stats', Number(data.slice(10)) || 0);
     if (data.startsWith('adm:trusted:')) return section(env, pm, chatId, msgId, 'trusted', Number(data.slice(12)) || 0);
-    if (data.startsWith('adm:untrust:')) { await del(env, scopedKey(env, 'trusted', data.slice(12))); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已取消信任', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted'); }
+    if (data.startsWith('adm:untrust:')) { await setTrusted(env, data.slice(12), false); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已取消信任', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted'); }
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more', 'adm:trusted': 'trusted' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
     return;
@@ -901,10 +907,10 @@ export async function handleUpdate(env, update) {
           await unbanUser(cmdEnv, target.uid);
           await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已解封 ${target.uid}` });
         } else if (parsed.cmd === 'trust') {
-          await put(env, scopedKey(cmdEnv, 'trusted', target.uid), '1');
+          await setTrusted(cmdEnv, target.uid, true);
           await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已设为永久信任 ${target.uid}` });
         } else {
-          await del(env, scopedKey(cmdEnv, 'trusted', target.uid));
+          await setTrusted(cmdEnv, target.uid, false);
           await del(env, scopedKey(cmdEnv, 'visitor', target.uid)); // 取消信任后重新观察
           await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已取消信任 ${target.uid}` });
         }
