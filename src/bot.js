@@ -270,7 +270,7 @@ async function answerChallenge(env, pm, cq, dbId, choiceIdx) {
 
 // ---------- 管理员面板 ----------
 const HOME_ROWS = [
-  [{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '👥 访客统计', callback_data: 'adm:stats' }],
+  [{ text: '📋 名单', callback_data: 'adm:banned' }, { text: '👥 访客统计', callback_data: 'adm:stats' }],
   [{ text: '🔤 屏蔽词', callback_data: 'adm:keywords' }, { text: '🛡️ 验证设置', callback_data: 'adm:verify' }],
   [{ text: '👋 欢迎语', callback_data: 'adm:welcome' }, { text: '💬 自动回复', callback_data: 'adm:autoreply' }],
   [{ text: '⚙️ 更多设置', callback_data: 'adm:more' }],
@@ -461,9 +461,9 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
       const preview = String(log.preview || '').slice(0, 300);
       lines.push(`${page * per + i + 1}. ${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
-    const rows = pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }]);
+    const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], ...pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:banned:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:banned:' + page }, { text: '下一页 ➡️', callback_data: `adm:banned:${Math.min(pages - 1, page + 1)}` }]);
-    return editPanel(env, chatId, msgId, `🚫 <b>黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
+    return editPanel(env, chatId, msgId, `📋 <b>名单 · 黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   if (name === 'stats') {
     const prefix = scopedPrefix(env, 'startuser');
@@ -516,21 +516,21 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
       lines.push(`${page * 5 + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
     }
     const pages = Math.max(1, Math.ceil(ids.length / 5));
-    const rows = ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 取消信任 ${id}`, callback_data: `adm:untrust:${id}` }]);
+    const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], [{ text: '➕ 添加白名单', callback_data: 'adm:set:addtrust' }], ...ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 移除 ${id}`, callback_data: `adm:untrust:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:trusted:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:trusted:' + page }, { text: '下一页 ➡️', callback_data: `adm:trusted:${Math.min(pages - 1, page + 1)}` }]);
-    return editPanel(env, chatId, msgId, `🤝 <b>信任名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
+    return editPanel(env, chatId, msgId, `📋 <b>名单 · 白名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
   // more
   return editPanel(env, chatId, msgId,
     `⚙️ <b>更多设置</b>\n\n机器人简介：${esc(pm.botDescriptionText || pm.welcomeText || '（未设置）')}`,
-    [[{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }], [{ text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }], [{ text: '🤝 信任名单', callback_data: 'adm:trusted' }]]);
+    [[{ text: '✏️ 改机器人简介', callback_data: 'adm:set:botdesc' }], [{ text: '🖼 换面板图', callback_data: 'adm:set:panelimg' }], [ ]]);
 }
 
 const PROMPTS = {
   addkw: '✏️ 发送要添加的屏蔽词', delkw: '✏️ 发送要删除的屏蔽词', welcome: '✏️ 发送新的欢迎语',
   autoreply: '✏️ 发送新的自动回复内容', vmins: '✏️ 发送免验证分钟数', vtimeout: '✏️ 发送验证超时分钟数',
   maxfail: '✏️ 发送最多失败次数', vpassdel: '✏️ 发送验证通过提示自动删除秒数（0=不删）', ardel: '✏️ 发送自动回复删除秒数（0=不删）', arcd: '✏️ 发送自动回复间隔分钟（0=每条都回）',
-  botdesc: '✏️ 发送新的机器人简介', bannotice: '✏️ 发送新的封禁提示', unban: '✏️ 发送要解封的 ID', welcomeimg: '🖼 直接发访客欢迎图给我', panelimg: '🖼 直接发面板图给我',
+  botdesc: '✏️ 发送新的机器人简介', addtrust: '✏️ 发送要加入白名单的 ID', bannotice: '✏️ 发送新的封禁提示', unban: '✏️ 发送要解封的 ID', welcomeimg: '🖼 直接发访客欢迎图给我', panelimg: '🖼 直接发面板图给我',
 };
 
 async function applyInput(env, raw, pm, action, msg) {
@@ -567,6 +567,7 @@ async function applyInput(env, raw, pm, action, msg) {
       if (action === 'arcd') pm.autoReplyCooldownMinutes = num;
       break;
     }
+    case 'addtrust': { const id = text.replace(/\D/g, ''); if (!id) return '⚠️ 请输入有效 ID'; await put(env, scopedKey(env, 'trusted', id), '1'); return '✅ 已加入白名单'; }
     case 'unban': await unbanUser(env, text); return '✅ 已解封'; // 只解当前选中机器人
     case 'welcomeimg':
     case 'panelimg': {
