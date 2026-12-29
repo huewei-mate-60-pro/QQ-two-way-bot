@@ -635,7 +635,9 @@ async function forwardToAdmins(env, msg) {
   const tag = env.BOT_TOKEN2 && env.BOT_TAG === '2' ? '2' : '1';
   const fwdEnv = env.BOT_TOKEN2 ? envForTag(env, '1') : env; // 集中到子一
   await put(env, 'dm:last', { uid, tag }); // 全局最新访客，tag 在值里
-  await put(env, scopedKey(env, 'lastact', uid), String(Date.now())); // 与该访客最后往来时间（按机器人分开）
+  const prevAct = Number(await get(env, scopedKey(env, 'lastact', uid))) || 0;
+  const firstInSession = !prevAct || Date.now() - prevAct > 10 * 60000; // 第一条带表头+按钮，后面正常显示
+  await put(env, scopedKey(env, 'lastact', uid), String(Date.now()));
   await put(env, scopedKey(env, 'blockcand', uid), { text: String(msg.text || msg.caption || '').slice(0, 100), tag, at: Date.now() }, 86400);
   const name = `${msg.from.first_name || ''}${msg.from.username ? ` @${msg.from.username}` : ''} (${uid})`;
   const header = `🤖 ${botNameForTag(env, tag)}\n👤 ${esc(name)}`;
@@ -643,10 +645,10 @@ async function forwardToAdmins(env, msg) {
   for (const adminId of adminIds(env)) {
     const admin = Number(adminId);
     if (msg.text) {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: `${header}\n${esc(msg.text.slice(0, 3800))}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } });
+      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: firstInSession ? `${header}\n${esc(msg.text.slice(0, 3800))}` : esc(msg.text.slice(0, 3800)), parse_mode: 'HTML', ...(firstInSession ? { reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } } : {}) });
       if (sent?.ok && sent?.result?.message_id) { delivered = true; await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400); }
     } else {
-      const sent = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } });
+      const sent = firstInSession ? await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: header, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🔨 封禁', callback_data: `adm:ban:${tag}:${uid}` }, { text: '🚫 加入屏蔽池', callback_data: `adm:block:${tag}:${uid}` }, { text: '🤝 信任', callback_data: `adm:trust:${tag}:${uid}` }]] } }) : null;
       if (sent?.ok && sent?.result?.message_id) { delivered = true; await put(env, `fwd:${sent.result.message_id}`, { uid, tag }, 30 * 86400); }
       // 同机器人直接 copy；子二的媒体要下载后用子一上传，才能进子一聊天
       let copied = null;
