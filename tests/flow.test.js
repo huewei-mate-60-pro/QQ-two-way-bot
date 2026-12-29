@@ -550,7 +550,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     return calls.find((c) => c.method === 'editMessageCaption').body.caption;
   };
   const cap1 = await listCaption('1');
-  assert.ok(cap1.includes(`T <code>${VISITOR}</code> 触发屏蔽词（命中：推广）: 原推广团队招人`), `panel shows name+reason+hit+preview: ${cap1}`);
+  assert.ok(cap1.includes(`T <code>${VISITOR}</code> 触发屏蔽词（命中：推广）`) && !cap1.includes('原推广团队招人'), `panel shows name+reason+hit, no preview: ${cap1}`);
   const cap2 = await listCaption('2');
   assert.ok(!cap2.includes(String(VISITOR)), 'bot2 blacklist does not show bot1 ban');
 

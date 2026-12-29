@@ -122,7 +122,12 @@ export function matchBlocked(text, blockedKeywords) {
 // 访客昵称 + 链接。转发/引用进来的内容同样过屏蔽池，命中直接拦截。
 export function messageText(msg) {
   if (!msg) return '';
-  const parts = [msg.text, msg.caption, msg.author_signature];
+  const parts = [msg.text, msg.caption, msg.author_signature,
+    msg.contact?.first_name, msg.contact?.last_name, msg.contact?.phone_number,
+    msg.venue?.title, msg.venue?.address, msg.poll?.question,
+    ...(msg.poll?.options || []).map((o) => o.text),
+    msg.document?.file_name, msg.video?.file_name, msg.audio?.file_name, msg.audio?.title, msg.audio?.performer,
+    msg.sticker?.set_name, msg.sticker?.emoji, msg.animation?.file_name, msg.voice?.file_name];
   if (msg.from) parts.push(msg.from.first_name, msg.from.last_name, msg.from.username);
   const o = msg.forward_origin;
   if (o) {

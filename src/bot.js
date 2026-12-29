@@ -103,7 +103,7 @@ async function recordBlocked(env, user, reason, preview, hit) {
   // 封禁原因存 KV（子机器人没有 D1 也能看）：双机器人 blockedlog:<tag>:<uid>，
   // 单机器人 blockedlog:<uid>，和黑名单一样按机器人分开。
   await put(env, scopedKey(env, 'blockedlog', user.id), {
-    reason: reason || '', hit: hit || '', preview: String(preview || '').slice(0, 300),
+    reason: reason || '', hit: hit || '', preview: '',
     name: user.first_name || '', username: user.username || '', at: Date.now(),
   });
   if (!env.DB) return;
@@ -434,10 +434,10 @@ async function editPanel(env, chatId, msgId, text, rows, img) {
   await tg(env, 'editMessageText', { chat_id: chatId, message_id: msgId, text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: markup });
 }
 
-async function trustedIds(env) { return (await getJSON(env, scopedKey(env, 'trustedindex', 'all'))) || []; }
+async function trustedIds(env) { const v = await getJSON(env, scopedKey(env, 'trustedindex', 'all')); return Array.isArray(v) ? v : (v?.ids || null); }
 async function setTrusted(env, uid, on) {
   if (on) await put(env, scopedKey(env, 'trusted', uid), '1'); else await del(env, scopedKey(env, 'trusted', uid));
-  const ids = await trustedIds(env);
+  const ids = (await trustedIds(env)) || [];
   const next = on ? (ids.includes(String(uid)) ? ids : [...ids, String(uid)]) : ids.filter((x) => x !== String(uid));
   await put(env, scopedKey(env, 'trustedindex', 'all'), next);
 }
@@ -515,13 +515,13 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
   }
   if (name === 'trusted') {
     let ids = await trustedIds(env);
-    if (!ids.length) { const prefix = scopedPrefix(env, 'trusted'); const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null); ids = (list?.keys || []).map((k) => k.name.slice(prefix.length)).filter((x) => !x.startsWith('index')); if (ids.length) await put(env, scopedKey(env, 'trustedindex', 'all'), ids); }
+    if (ids === null) { const prefix = scopedPrefix(env, 'trusted'); const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null); ids = (list?.keys || []).map((k) => k.name.slice(prefix.length)).filter((x) => !x.startsWith('index')); if (ids.length) await put(env, scopedKey(env, 'trustedindex', 'all'), ids); }
     const lines = [];
     for (const [i, id] of ids.slice(page * 5, page * 5 + 5).entries()) {
       const v = await getJSON(env, scopedKey(env, 'startuser', id));
       lines.push(`${page * 5 + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
     }
-    const pages = Math.max(1, Math.ceil(ids.length / 5));
+    const pages = Math.max(1, Math.ceil(ids.length / 5)); page = Math.min(Math.max(0, page), pages - 1);
     const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], [{ text: '➕ 添加白名单', callback_data: 'adm:set:addtrust' }], ...ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 移除 ${id}`, callback_data: `adm:untrust:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:trusted:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:trusted:' + page }, { text: '下一页 ➡️', callback_data: `adm:trusted:${Math.min(pages - 1, page + 1)}` }]);
     return editPanel(env, chatId, msgId, `🌈 <b>彩名单 · 白名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
@@ -830,7 +830,7 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
     if (data.startsWith('adm:stats:')) return section(env, pm, chatId, msgId, 'stats', Number(data.slice(10)) || 0);
     if (data.startsWith('adm:trusted:')) return section(env, pm, chatId, msgId, 'trusted', Number(data.slice(12)) || 0);
-    if (data.startsWith('adm:untrust:')) { await setTrusted(env, data.slice(12), false); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已取消信任', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted'); }
+    if (data.startsWith('adm:untrust:')) { await setTrusted(env, data.slice(12), false); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已移除白名单', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted'); }
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more', 'adm:trusted': 'trusted' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
     return;
@@ -841,10 +841,13 @@ export async function handleUpdate(env, update) {
     const em = update.edited_message;
     if (em.chat?.type !== 'private' || !em.from || em.from.is_bot || isAdmin(env, em.from.id)) return;
     if ((await get(env, bannedKey(envForTag(env, arrivalTag), String(em.from.id)))) === '1') return;
-    const emParsed = parseCommand(String(em.text || '').trim());
+    const emParsed = parseCommand(String(em.text || em.caption || '').trim());
+    const emBody = String(em.text || em.caption || '').trim();
+    const emTrusted = (await get(env, scopedKey(env, 'trusted', String(em.from.id)))) === '1';
     const hit = (emParsed && !(emParsed.cmd === 'start' && isOurCommand(env, arrivalTag, emParsed)) ? `/${emParsed.cmd}` : null)
       || matchBlocked(messageText(em), pm.blockedKeywords)
-      || (isForwarded(em) ? matchLinkContact(messageText(em)) : null);
+      || (/^[A-Za-z]+$/.test(emBody) || /^[0-9]$/.test(emBody) ? emBody : null)
+      || (!emTrusted ? matchLinkContact(messageText(em)) : null);
     if (hit) {
       await ban(env, em.from, '违禁词', String(em.text || em.caption || ''), pm.banNoticeText, hit);
       const fwdEnv = env.BOT_TOKEN2 ? envForTag(env, '1') : env;
@@ -888,7 +891,7 @@ export async function handleUpdate(env, update) {
     if (parsed && isOurCommand(env, arrivalTag, parsed)) {
       if (['ban', 'unban', 'trust', 'untrust'].includes(parsed.cmd)) {
         let target = null; let quoted = false;
-        if (msg.reply_to_message?.message_id) { quoted = true;
+        if (msg.reply_to_message?.message_id) {
           target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
           if (!target?.uid) {
             const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
@@ -923,13 +926,15 @@ export async function handleUpdate(env, update) {
     // 回复访客：引用某条转发消息 -> 回那个访客；直接打字 -> 回最新访客。
     // 都用访客来源机器人的 token 发，访客在哪个机器人聊就收到哪个机器人的回复。
     let target = null; let quoted = false;
-    if (msg.reply_to_message?.message_id) { quoted = true;
+    if (msg.reply_to_message?.message_id) {
       target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
       if (!target?.uid) { // 旧转发消息没映射时，从表头文字里抠 id
         const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
         if (m) target = { uid: m[1], tag: arrivalTag };
       }
     }
+    if (target?.uid) quoted = true;
+    else if (msg.reply_to_message?.message_id) { await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '这条不是访客消息，引用访客的转发消息才能回复他' }); return; }
     if (!target?.uid) target = await getJSON(env, 'dm:last');
     if (!target?.uid) { await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '还没有访客消息可回复' }); return; }
     const tag = target.tag === '2' ? '2' : '1';
