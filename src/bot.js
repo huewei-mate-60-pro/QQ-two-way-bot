@@ -7,7 +7,7 @@ import { tg, tgUpload, esc, sleep, sendAndExpire } from './telegram.js';
 const kv = (env) => env.TOPIC_MAP;
 const get = (env, k) => kv(env).get(k).catch(() => null);
 const getJSON = async (env, k) => { try { return await kv(env).get(k, { type: 'json' }); } catch { return null; } };
-const put = (env, k, v, ttl) => kv(env).put(k, typeof v === 'string' ? v : JSON.stringify(v), ttl ? { expirationTtl: ttl } : undefined).catch(() => {});
+const put = (env, k, v, ttl) => kv(env).put(k, typeof v === 'string' ? v : JSON.stringify(v), ttl ? { expirationTtl: Math.max(60, Math.ceil(ttl)) } : undefined).catch(() => {}); // KV TTL 必须是 >=60 的整数
 const del = (env, k) => kv(env).delete(k).catch(() => {});
 
 // 所有访客状态按机器人分开：双机器人时 <name>:<tag>:<id>（tag=来源/当前选中机器人），
@@ -38,8 +38,15 @@ async function readBannedIndex(env) {
 }
 async function listBannedIds(env) {
   const prefix = bannedPrefix(env);
-  const list = await kv(env).list({ prefix, limit: 100 }).catch(() => null);
-  return (list?.keys || []).map((k) => k.name.slice(prefix.length));
+  const ids = [];
+  let cursor;
+  do { // 分页播种，别只拿前 100 个
+    const list = await kv(env).list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) }).catch(() => null);
+    if (!list) break;
+    ids.push(...(list.keys || []).map((k) => k.name.slice(prefix.length)));
+    cursor = list.list_complete ? undefined : list.cursor;
+  } while (cursor);
+  return [...new Set(ids)];
 }
 async function bannedIds(env) {
   const idx = await readBannedIndex(env);
@@ -62,6 +69,7 @@ async function unbanUser(env, uid) {
   await del(env, scopedKey(env, 'visitor', uid)); // 解封后重新进新访客观察
   await del(env, scopedKey(env, 'verified', uid));
   await del(env, scopedKey(env, 'vfail', uid));
+  await clearUserChallenge(env, uid); // 解封后旧挑战不能再超时封禁
   await updateBannedIndex(env, uid, false); // 索引先更新，面板刷新立马消失
 }
 
@@ -89,6 +97,16 @@ async function kvIndexRemove(env, key, match) {
   if (!Array.isArray(idx)) return;
   await put(env, key, idx.filter((x) => !match(x)));
 }
+async function removeChallengeIndex(env, dbId, uid) {
+  if (env.DB) { await ensureTables(env); await d1(env, 'DELETE FROM chal_index WHERE verify_id=?', dbId); }
+  else await kvIndexRemove(env, 'chalindex', (x) => x.dbId === dbId || (uid && x.uid === String(uid) && x.tag === tagOf(env)));
+}
+async function clearUserChallenge(env, uid) {
+  const dbId = await get(env, scopedKey(env, 'chaluser', uid));
+  if (dbId) await del(env, `chal:${dbId}`);
+  await del(env, scopedKey(env, 'chaluser', uid));
+  await removeChallengeIndex(env, dbId, uid);
+}
 async function scheduleDelete(env, chatId, msgId, delaySec) {
   if (!msgId) return;
   // delmsg 的 chat_id 带 tag（双机器人时 "2:<chatId>"），定时任务才知道用哪个机器人删
@@ -109,7 +127,7 @@ async function recordBlocked(env, user, reason, preview, hit) {
   if (!env.DB) return;
   await ensureTables(env);
   await d1(env, 'INSERT INTO blocked_logs (uid,name,username,reason,preview,created_at,tag,hit) VALUES (?,?,?,?,?,?,?,?)',
-    String(user.id), user.first_name || '', user.username || '', reason, String(preview || '').slice(0, 300), Date.now(), tagOf(env), hit || '');
+    String(user.id), user.first_name || '', user.username || '', reason, '', Date.now(), tagOf(env), hit || ''); // D1 也不存封禁原文，与 KV 一致
 }
 
 export async function ban(env, user, reason, preview, notice, hit) {
@@ -181,6 +199,9 @@ async function startChallenge(env, pm, msg, opts = {}) {
       }
       return prevId;
     }
+    // 旧挑战已过期：先清掉它的状态和定时索引，再新建，免得旧挑战定时误封
+    await del(env, `chal:${prevId}`);
+    await removeChallengeIndex(env, prevId, uid);
   }
   const id = Math.random().toString(36).slice(2, 10);
   const ch = makeChallenge(pm.verificationMode);
@@ -436,7 +457,7 @@ async function editPanel(env, chatId, msgId, text, rows, img) {
 
 async function trustedIds(env) { const v = await getJSON(env, scopedKey(env, 'trustedindex', 'all')); return Array.isArray(v) ? v : (v?.ids || null); }
 async function setTrusted(env, uid, on) {
-  if (on) await put(env, scopedKey(env, 'trusted', uid), '1'); else await del(env, scopedKey(env, 'trusted', uid));
+  if (on) { await put(env, scopedKey(env, 'trusted', uid), '1'); await clearUserChallenge(env, uid); } else await del(env, scopedKey(env, 'trusted', uid));
   const ids = (await trustedIds(env)) || [];
   const next = on ? (ids.includes(String(uid)) ? ids : [...ids, String(uid)]) : ids.filter((x) => x !== String(uid));
   await put(env, scopedKey(env, 'trustedindex', 'all'), next);
@@ -448,8 +469,8 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     if (env.DB && ids.length) {
       await ensureTables(env);
       const r = env.BOT_TOKEN2
-        ? await d1(env, 'SELECT uid, name, username, preview, reason, hit, created_at FROM blocked_logs WHERE tag=? ORDER BY id DESC LIMIT 200', tagOf(env))
-        : await d1(env, 'SELECT uid, name, username, preview, reason, hit, created_at FROM blocked_logs ORDER BY id DESC LIMIT 200');
+        ? await d1(env, 'SELECT uid, name, username, reason, hit, created_at FROM blocked_logs WHERE tag=? ORDER BY id DESC LIMIT 200', tagOf(env))
+        : await d1(env, 'SELECT uid, name, username, reason, hit, created_at FROM blocked_logs ORDER BY id DESC LIMIT 200');
       for (const row of r?.results || []) if (!logs[row.uid]) logs[row.uid] = row;
     }
     // 每人一行：id + 封禁原因 + 原文，如 触发屏蔽词: 原文（KV 记录优先，D1 旧记录兜底）
@@ -465,7 +486,6 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
       if (!log) { lines.push(`${page * per + i + 1}. <code>${esc(id)}</code> 无记录`); continue; }
       const head = log.reason === '违禁词' ? '触发屏蔽词' : (log.reason || '封禁');
       const who = [log.name, log.username ? `@${log.username}` : ''].filter(Boolean).join(' ');
-      const preview = String(log.preview || '').slice(0, 300);
       lines.push(`${page * per + i + 1}. ${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
     const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], ...pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }])];
@@ -516,12 +536,12 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
   if (name === 'trusted') {
     let ids = await trustedIds(env);
     if (ids === null) { const prefix = scopedPrefix(env, 'trusted'); const list = await kv(env).list({ prefix, limit: 1000 }).catch(() => null); ids = (list?.keys || []).map((k) => k.name.slice(prefix.length)).filter((x) => !x.startsWith('index')); if (ids.length) await put(env, scopedKey(env, 'trustedindex', 'all'), ids); }
+    const pages = Math.max(1, Math.ceil(ids.length / 5)); page = Math.min(Math.max(0, page), pages - 1); // 先夹页码，列表/按钮/页码一致
     const lines = [];
     for (const [i, id] of ids.slice(page * 5, page * 5 + 5).entries()) {
       const v = await getJSON(env, scopedKey(env, 'startuser', id));
       lines.push(`${page * 5 + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
     }
-    const pages = Math.max(1, Math.ceil(ids.length / 5)); page = Math.min(Math.max(0, page), pages - 1);
     const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], [{ text: '➕ 添加白名单', callback_data: 'adm:set:addtrust' }], ...ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 移除 ${id}`, callback_data: `adm:untrust:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:trusted:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:trusted:' + page }, { text: '下一页 ➡️', callback_data: `adm:trusted:${Math.min(pages - 1, page + 1)}` }]);
     return editPanel(env, chatId, msgId, `🌈 <b>彩名单 · 白名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
@@ -690,6 +710,13 @@ async function autoReply(env, pm, uid, replyToMsgId) {
   await sendAndExpire(env, Number(uid), esc(pm.autoReplyText), pm.autoReplyDeleteSec, replyToMsgId ? { reply_to_message_id: replyToMsgId } : {});
 }
 
+// 转发表头只认开头两行（🤖 来源 / 👤 访客 (id)），正文里伪造的 👤 行不算
+function parseForwardHeader(text) {
+  const lines = String(text || '').split('\n');
+  if (!lines[0]?.startsWith('🤖 ') || !lines[1]?.startsWith('👤 ')) return null;
+  const m = lines[1].match(/\((\d+)\)\s*$/);
+  return m ? m[1] : null;
+}
 // 命令解析：/start@机器人名、/START 都认；带别的机器人名不算本机器人的命令
 function parseCommand(text) {
   const t = String(text || '').trim();
@@ -847,7 +874,7 @@ export async function handleUpdate(env, update) {
     const emBody = String(em.text || em.caption || '').trim();
     const emTrusted = (await get(env, scopedKey(env, 'trusted', String(em.from.id)))) === '1';
     const hit = (emParsed && !(emParsed.cmd === 'start' && isOurCommand(env, arrivalTag, emParsed)) ? `/${emParsed.cmd}` : null)
-      || matchBlocked(messageText(em), pm.blockedKeywords)
+      || matchBlocked(messageText(em), pm.blockedKeywords, { checkPure: false })
       || (/^[A-Za-z]+$/.test(emBody) || /^[0-9]$/.test(emBody) ? emBody : null)
       || (!emTrusted ? matchLinkContact(messageText(em)) : null);
     if (hit) {
@@ -896,8 +923,8 @@ export async function handleUpdate(env, update) {
         if (msg.reply_to_message?.message_id) {
           target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
           if (!target?.uid) {
-            const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
-            if (m) target = { uid: m[1], tag: arrivalTag };
+            const hid = parseForwardHeader(msg.reply_to_message.text || msg.reply_to_message.caption || '');
+            if (hid) target = { uid: hid, tag: arrivalTag };
           }
         }
         if (!target?.uid && /^\d+$/.test(parsed.arg)) target = { uid: parsed.arg, tag: arrivalTag };
@@ -931,8 +958,8 @@ export async function handleUpdate(env, update) {
     if (msg.reply_to_message?.message_id) {
       target = await getJSON(env, `fwd:${msg.reply_to_message.message_id}`);
       if (!target?.uid) { // 旧转发消息没映射时，从表头文字里抠 id
-        const m = String(msg.reply_to_message.text || msg.reply_to_message.caption || '').match(/^👤 .*\((\d+)\)/m);
-        if (m) target = { uid: m[1], tag: arrivalTag };
+        const hid = parseForwardHeader(msg.reply_to_message.text || msg.reply_to_message.caption || '');
+        if (hid) target = { uid: hid, tag: arrivalTag };
       }
     }
     if (target?.uid) quoted = true;
@@ -992,6 +1019,12 @@ export async function handleUpdate(env, update) {
     await startChallenge(env, pm, msg, { remind: true });
     return;
   }
+  // 图片说明里的命令同样封禁（正文没命令时看 caption）
+  const captionParsed = !parsed ? parseCommand(String(msg.caption || '').trim()) : null;
+  if (captionParsed && !(captionParsed.cmd === 'start' && isOurCommand(env, arrivalTag, captionParsed))) {
+    await ban(env, msg.from, '违禁命令', String(msg.caption || ''), pm.banNoticeText, `/${captionParsed.cmd}`);
+    return;
+  }
   // 访客除 /start 外发任何命令直接封禁
   if (parsed) {
     await ban(env, msg.from, '违禁命令', text, pm.banNoticeText, `/${parsed.cmd}`);
@@ -1001,7 +1034,7 @@ export async function handleUpdate(env, update) {
   const auditText = messageText(msg);
   const body = String(msg.text || msg.caption || '').trim();
   const pureHit = /^[A-Za-z]+$/.test(body) || /^[0-9]$/.test(body) ? body : null;
-  const hit = pureHit || matchBlocked(auditText, pm.blockedKeywords) || (isForwarded(msg) ? matchLinkContact(auditText) : null);
+  const hit = pureHit || matchBlocked(auditText, pm.blockedKeywords, { checkPure: false }) || (isForwarded(msg) ? matchLinkContact(auditText) : null);
   if (hit) {
     await ban(env, msg.from, '违禁词', String(msg.text || msg.caption || auditText), pm.banNoticeText, hit);
     return;
@@ -1054,10 +1087,14 @@ export async function handleScheduled(env) {
         const chalEnv = env.BOT_TOKEN2 ? envForTag(env, c.tag === '2' ? '2' : '1') : env;
         const verified = await get(env, scopedKey(chalEnv, 'verified', c.uid));
         const alreadyBanned = (await get(env, bannedKey(chalEnv, c.uid))) === '1';
-        if (!verified && !alreadyBanned && (await getJSON(env, `chal:${c.dbId}`))) {
+        const trustedNow = (await get(env, scopedKey(chalEnv, 'trusted', c.uid))) === '1';
+        const current = await get(env, scopedKey(chalEnv, 'chaluser', c.uid));
+        // 只封当前挑战：已换新题/已信任/已解封（chaluser 已清）都不误封
+        if (!verified && !alreadyBanned && !trustedNow && current === c.dbId && (await getJSON(env, `chal:${c.dbId}`))) {
           await ban(chalEnv, { id: c.uid }, '验证超时', '', '🚫 验证超时，已封禁');
         }
         await del(env, `chal:${c.dbId}`);
+        if (current === c.dbId) await del(env, scopedKey(chalEnv, 'chaluser', c.uid));
       }
       await put(env, 'chalindex', keep);
     }
@@ -1077,11 +1114,14 @@ export async function handleScheduled(env) {
       const chalTag = chal?.tag === '2' ? '2' : '1';
       const alreadyVerified = await get(env, scopedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, 'verified', r.user_id));
       const alreadyBanned = (await get(env, bannedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, r.user_id))) === '1';
-      if (chal && !alreadyVerified && !alreadyBanned) {
+      const trustedNow = (await get(env, scopedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, 'trusted', r.user_id))) === '1';
+      const current = await get(env, scopedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, 'chaluser', r.user_id));
+      if (chal && !alreadyVerified && !alreadyBanned && !trustedNow && current === r.verify_id) {
         const tag = chal.tag === '2' ? '2' : '1';
         await ban(env.BOT_TOKEN2 ? envForTag(env, tag) : env, { id: r.user_id }, '验证超时', '', '🚫 验证超时，已封禁');
-        await del(env, `chal:${r.verify_id}`);
       }
+      if (chal) await del(env, `chal:${r.verify_id}`);
+      if (current === r.verify_id) await del(env, scopedKey(env.BOT_TOKEN2 ? envForTag(env, chalTag) : env, 'chaluser', r.user_id));
       await d1(env, 'DELETE FROM chal_index WHERE verify_id=?', r.verify_id);
     }
   }

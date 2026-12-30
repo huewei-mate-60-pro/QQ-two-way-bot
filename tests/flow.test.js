@@ -524,8 +524,8 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   console.log('verifyPassedDeleteSec setting ok');
 }
 
-// 15) 封禁原因记录（KV，无 D1）：触发屏蔽词记录命中词+原文，黑名单面板显示
-//     触发屏蔽词: 原文；按机器人分开；解封清记录；单机器人无 tag 键
+// 15) 封禁原因记录（KV，无 D1）：只记录命中词不存原文，黑名单面板显示原因；
+//     按机器人分开；解封清记录；单机器人无 tag 键
 {
   const { env, calls, store } = makeEnv();
   const env1 = { ...env, BOT_TAG: '1' };
@@ -534,10 +534,10 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   const log = JSON.parse(store.get(`blockedlog:1:${VISITOR}`));
   assert.equal(log.reason, '违禁词');
   assert.equal(log.hit, '推广', 'hit word recorded');
-  assert.equal(log.preview, '原推广团队招人', 'preview recorded');
+  assert.equal(log.preview, '', 'preview not stored');
   assert.ok(!store.has(`blockedlog:2:${VISITOR}`) && !store.has(`blockedlog:${VISITOR}`), 'log scoped by bot');
 
-  // 黑名单面板（选中子一）显示 id + 触发屏蔽词: 原文；子二列表没有他
+  // 黑名单面板（选中子一）显示 id + 原因 + 命中词，不显示原文；子二列表没有他
   const listCaption = async (sel) => {
     store.set(`adm_selected_bot:${ADMIN}`, sel);
     calls.length = 0;
@@ -586,7 +586,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
     },
   });
   const capS = calls.find((c) => c.method === 'editMessageCaption').body.caption;
-  assert.ok(capS.includes('触发屏蔽词（命中：推广）: 推广来了'), `single-bot panel: ${capS}`);
+  assert.ok(capS.includes('触发屏蔽词（命中：推广）') && !capS.includes('推广来了'), `single-bot panel no preview: ${capS}`);
   console.log('blockedlog KV record ok');
 }
 
@@ -778,9 +778,10 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.equal(store.get(`banned:1:${B}`), '1', 'forwarded caption hit -> banned');
   assert.equal(sendsTo(calls, ADMIN).length, 0, 'blocked forwarded caption not forwarded');
 
-  // 干净转发：正常转发给管理员，无按钮
+  // 干净转发：非信任访客转发直接封禁（见上）；信任访客的干净转发正常到管理员
   const C = 333444555;
   store.set(`verified:1:${C}`, '1');
+  store.set(`trusted:1:${C}`, '1');
   calls.length = 0;
   await handleUpdate(env1, {
     message: {
@@ -818,14 +819,13 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.equal(sendsTo(calls, VISITOR).length, 0, 'stale reply not sent to visitor');
   assert.ok(sendsTo(calls, ADMIN).some((c) => c.body.text === '已超过10分钟未往来，消息未发送'), 'admin prompted');
 
-  // 引用旧转发消息同样拦截
+  // 引用选中访客不受 10 分钟限制（fuun 2026-12-28 定：默认打字 10 分，选中回复不受限制）
   const fwdId = Number([...store.keys()].find((k) => k.startsWith('fwd:')).slice(4));
   calls.length = 0;
   const quote = msg(ADMIN, '引用回复', 144);
   quote.message.reply_to_message = { message_id: fwdId };
   await handleUpdate({ ...env, BOT_TAG: '1' }, quote);
-  assert.equal(sendsTo(calls, VISITOR).length, 0, 'stale quote reply not sent');
-  assert.ok(sendsTo(calls, ADMIN).some((c) => c.body.text === '已超过10分钟未往来，消息未发送'));
+  assert.equal(sendsTo(calls, VISITOR).filter((c) => c.body.text === '引用回复').length, 1, 'quoted reply exempt from 10min');
   console.log('10min stale reply guard ok');
 }
 

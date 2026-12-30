@@ -51,11 +51,13 @@ export function matchLinkContact(text) {
   if (!raw.trim()) return null;
   if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
   if (/wa\.me\//i.test(raw)) return 'WhatsApp链接';
+  if (/\b(?:https?:\/\/|www\.)[^\s]+/i.test(raw)) return '链接'; // 带协议/www 的域名不论后缀都算链接
   if (/\b(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd|cutt\.ly|rebrand\.ly|shorturl\.at|s\.id|rb\.gy)\//i.test(raw)) return '短链';
   if (/\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|xyz|top|vip|cc|me|info|site|online|club|shop|store|live|pro|app|link|click|icu|buzz|work|fun|one|today|world|life|space|website|tech|ai|gg|tv|pw|su|ru|cn)\b(?:\/\S*)?/i.test(raw)) return '链接';
   if (/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/.test(raw)) return '裸IP';
   const digits = raw.replace(/[\s\-()]/g, '');
   if (/(?:\+?86)?1[3-9]\d{9}\b/.test(digits)) return '电话';
+  if (/\+\d[\d\s\-()]{6,}\d/.test(raw)) return '电话'; // 外国号码联系卡（+国家码）
   if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
   if (/(qq|QQ号)\s*[:：]?\s*\d{5,12}/.test(raw)) return 'QQ号';
   return null;
@@ -85,17 +87,17 @@ export function matchAd(text) {
   // 代收代付被符号/拼音拆开（代 | shou dai | 付）也算一族
   if (/代.{0,10}付/.test(flat) || /shoudai|daifu/.test(flat)) { hits++; first = first || '代收代付'; }
   // 联系方式/链接算一族证据
-  if (matchLinkContact(text) || /@[a-zA-Z0-9_]{3,}/.test(String(text || ''))) hits++;
+  if (matchLinkContact(text) || /@(?:\s*[A-Za-z0-9_]){3,}/.test(String(text || ''))) hits++;
   return hits >= 2 ? first || '广告' : null;
 }
 
 // 返回命中的词，没命中返回 null。
 // 规则：@用户名 / 群组链接直接封；整条纯字母；整条单个数字；
 // 广告组合命中；屏蔽词子串命中（抗混淆后比对）。
-export function matchBlocked(text, blockedKeywords) {
+export function matchBlocked(text, blockedKeywords, opts = {}) {
   const raw = normalizeText(String(text || '')).trim();
   if (!raw) return null;
-  if (/@\s*[A-Za-z0-9_]{3,}/.test(raw)) return '@用户名';
+  if (/@(?:\s*[A-Za-z0-9_]){3,}/.test(raw)) return '@用户名'; // @ u s e r 逐字空格也算
   const compact = raw.replace(/。/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
   if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(compact) || /tg:\s*\/\/join/i.test(raw)) return '群组链接';
   const ad = matchAd(raw);
@@ -113,8 +115,9 @@ export function matchBlocked(text, blockedKeywords) {
       if (re.test(flat)) return word;
     }
   }
-  if (/^[A-Za-z]+$/.test(raw)) return raw;
-  if (/^[0-9]$/.test(raw)) return raw;
+  // 纯字母/单数字只判正文本身：审核文本含昵称时关掉，免得无正文消息被纯字母昵称误封
+  if (opts.checkPure !== false && /^[A-Za-z]+$/.test(raw)) return raw;
+  if (opts.checkPure !== false && /^[0-9]$/.test(raw)) return raw;
   return null;
 }
 

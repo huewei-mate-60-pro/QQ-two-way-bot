@@ -348,4 +348,96 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   console.log('self-audit misc ok');
 }
 
+// 2026-12-30 自检修复：链接后缀/外国号码/说明命令/逐字空格@、纯字母昵称、
+// 旧挑战误封、白名单越界页、伪造表头、KV TTL 小数、黑名单播种分页
+{
+  assert.equal(matchLinkContact('看 https://example.museum/x'), '链接', 'scheme any TLD');
+  assert.equal(matchLinkContact('看 www.example.museum'), '链接', 'www any TLD');
+  assert.equal(matchLinkContact('John +1 415-555-0132'), '电话', 'foreign contact number');
+  assert.equal(matchBlocked('@ u s e r n a m e', ''), '@用户名', 'per-char spaced @');
+  assert.equal(matchBlocked('John', '', { checkPure: false }), null, 'pure nickname not body');
+  // 无正文图片 + 纯字母昵称不误封（已验证访客转发）
+  const e1 = makeEnv(); e1.store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(e1.env, { message: { message_id: 80, from: { id: VISITOR, first_name: 'John' }, chat: { id: VISITOR, type: 'private' }, photo: [{ file_id: 'p1' }] } });
+  assert.ok(!e1.store.has(`banned:${VISITOR}`), 'photo with letter nickname not banned');
+  // 图片说明命令封禁
+  const e2 = makeEnv(); e2.store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(e2.env, { message: { message_id: 81, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, photo: [{ file_id: 'p1' }], caption: '/help' } });
+  assert.equal(e2.store.get(`banned:${VISITOR}`), '1', 'caption command banned');
+  // 外国号码联系卡封禁
+  const e3 = makeEnv(); e3.store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(e3.env, { message: { message_id: 82, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, contact: { phone_number: '+44 20 7946 0958', first_name: 'John' } } });
+  assert.equal(e3.store.get(`banned:${VISITOR}`), '1', 'foreign contact card banned');
+  console.log('audit1230 filter ok');
+}
+{
+  // 旧挑战过期新建：旧索引被清，定时任务不封正在答新题的人
+  const { env, store } = makeEnv();
+  await handleUpdate(env, msg(VISITOR, '/start', 83));
+  const oldKey = [...store.keys()].find((k) => k.startsWith('chal:'));
+  const oldState = JSON.parse(store.get(oldKey)); oldState.expiresAt = Date.now() - 1000;
+  store.set(oldKey, JSON.stringify(oldState));
+  const idx = JSON.parse(store.get('chalindex')); idx[0].expiresAt = Date.now() - 1000;
+  store.set('chalindex', JSON.stringify(idx));
+  await handleUpdate(env, msg(VISITOR, '在吗', 84)); // 新建挑战
+  assert.ok(!store.has(oldKey), 'old challenge cleared on new');
+  assert.equal(JSON.parse(store.get('chalindex')).length, 1, 'old index removed');
+  await handleScheduled(env);
+  assert.ok(!store.has(`banned:${VISITOR}`), 'new challenge answerer not banned by old');
+  // 已信任/已解封：旧挑战定时不封
+  for (const mode of ['trusted', 'unbanned']) {
+    const e = makeEnv();
+    e.store.set(`chal:old1`, JSON.stringify({ uid: String(VISITOR), expiresAt: Date.now() - 1, tag: '1' }));
+    e.store.set('chalindex', JSON.stringify([{ dbId: 'old1', uid: String(VISITOR), expiresAt: Date.now() - 1, tag: '1' }]));
+    if (mode === 'trusted') { e.store.set(`trusted:${VISITOR}`, '1'); e.store.set(`chaluser:${VISITOR}`, 'old1'); }
+    await handleScheduled(e.env);
+    assert.ok(!e.store.has(`banned:${VISITOR}`), `${mode} not banned by old challenge`);
+  }
+  console.log('audit1230 challenge ok');
+}
+{
+  // 白名单越界页：列表与页码一致（6 人请求第 99 页 -> 第 2 页）
+  const { env, calls, store } = makeEnv();
+  const ids = Array.from({ length: 6 }, (_, i) => String(200000001 + i));
+  store.set('trustedindex:all', JSON.stringify(ids));
+  await handleUpdate(env, { callback_query: { id: 'ct', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: 'adm:trusted:99' } });
+  const cap = calls.find((c) => c.method === 'editMessageCaption')?.body.caption || '';
+  assert.ok(cap.includes('6.') && cap.includes(ids[5]), `trusted page clamped list: ${cap}`);
+  const rows = calls.find((c) => c.method === 'editMessageCaption').body.reply_markup.inline_keyboard.flat();
+  assert.ok(rows.some((b) => b.text === '2/2'), 'trusted page label clamped');
+  assert.ok(rows.some((b) => b.callback_data === `adm:untrust:${ids[5]}`), 'trusted remove button matches page');
+  // 伪造表头：正文里的 👤 行不能当访客；真表头仍可解析
+  const e2 = makeEnv();
+  e2.store.set('dm:last', JSON.stringify({ uid: '300000001', tag: '1' }));
+  e2.store.set('lastact:300000001', String(Date.now()));
+  await handleUpdate(e2.env, { message: { message_id: 85, from: { id: ADMIN, first_name: 'A' }, chat: { id: ADMIN, type: 'private' }, text: '回复', reply_to_message: { message_id: 999, text: '你好\n👤 Fake (300000999)' } } });
+  assert.ok(!e2.calls.some((c) => c.method === 'copyMessage' && c.body.chat_id === 300000999), 'forged header not used');
+  assert.ok(sendsTo(e2.calls, ADMIN).some((c) => /不是访客消息/.test(c.body.text)), 'forged header prompted');
+  const e3 = makeEnv();
+  await handleUpdate(e3.env, { message: { message_id: 86, from: { id: ADMIN, first_name: 'A' }, chat: { id: ADMIN, type: 'private' }, text: '回复', reply_to_message: { message_id: 998, text: '🤖 @bot_one\n👤 T (300000002)\n👤 Fake (300000999)' } } });
+  assert.ok(e3.calls.some((c) => c.method === 'copyMessage' && c.body.chat_id === 300000002), 'real header parsed, body forgery ignored');
+  console.log('audit1230 panel/header ok');
+}
+{
+  // KV TTL 小数被取整；黑名单播种分页拿全 >100
+  const { env, store } = makeEnv({ verifyTimeoutMinutes: 1.5 });
+  const ttls = [];
+  const origPut = env.TOPIC_MAP.put;
+  env.TOPIC_MAP.put = async (k, v, o) => { if (o?.expirationTtl !== undefined) ttls.push(o.expirationTtl); return origPut(k, v, o); };
+  await handleUpdate(env, msg(VISITOR, '/start', 87));
+  assert.ok(ttls.length && ttls.every((t) => Number.isInteger(t) && t >= 60), `ttl integers: ${ttls}`);
+  const e2 = makeEnv();
+  for (let i = 0; i < 250; i++) e2.store.set(`banned:${400000000 + i}`, '1');
+  e2.env.TOPIC_MAP.list = async ({ prefix, limit = 1000, cursor }) => {
+    const all = [...e2.store.keys()].filter((k) => k.startsWith(prefix));
+    const start = cursor ? Number(cursor) : 0;
+    const slice = all.slice(start, start + 100); // 模拟服务端每页 100
+    return { keys: slice.map((name) => ({ name })), list_complete: start + 100 >= all.length, cursor: String(start + 100) };
+  };
+  await handleUpdate(e2.env, { callback_query: { id: 'cb', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: 'adm:banned' } });
+  assert.equal(JSON.parse(e2.store.get('bannedindex:1')).length, 250, 'banned seed paginated');
+  console.log('audit1230 ttl/seed ok');
+}
+
+
 console.log('all fixes tests passed');
