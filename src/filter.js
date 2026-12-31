@@ -46,20 +46,22 @@ function toPinyin(w) {
 // 链接 / 联系方式：返回命中的类型，没命中 null。
 // @用户名和 t.me 类在 matchBlocked 里直接封禁；这里的其余类型供新访客扣留。
 export function matchLinkContact(text) {
-  // 去掉点号两边空格/中文句号：t . me、example 。 com 也算链接
-  const raw = normalizeText(text).replace(/。/g, '.').replace(/\s*\.\s*/g, '.');
+  // 去掉点号两边空格/中文句号/中点：t . me、example 。 com、t·me 也算链接
+  const raw = normalizeText(text).replace(/[。·・•‧]/g, '.').replace(/\s*\.\s*/g, '.');
   if (!raw.trim()) return null;
-  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /tg:\/\/join/i.test(raw)) return '群组链接';
+  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /(?:tg|telegram):\/\//i.test(raw)) return '群组链接';
   if (/wa\.me\//i.test(raw)) return 'WhatsApp链接';
   if (/\b(?:https?:\/\/|www\.)[^\s]+/i.test(raw)) return '链接'; // 带协议/www 的域名不论后缀都算链接
+  if (/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s]+/i.test(raw) || /\b(?:mailto|tel):[^\s]+/i.test(raw)) return '链接'; // tg://resolve 等任意协议链接
+  if (/\b[^\s@]+@[^\s@]+\.[a-z]{2,}\b/i.test(raw)) return '邮箱';
   if (/\b(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd|cutt\.ly|rebrand\.ly|shorturl\.at|s\.id|rb\.gy)\//i.test(raw)) return '短链';
-  if (/\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|xyz|top|vip|cc|me|info|site|online|club|shop|store|live|pro|app|link|click|icu|buzz|work|fun|one|today|world|life|space|website|tech|ai|gg|tv|pw|su|ru|cn)\b(?:\/\S*)?/i.test(raw)) return '链接';
+  if (/\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|xyz|top|vip|cc|me|info|site|online|club|shop|store|live|pro|app|link|click|icu|buzz|work|fun|one|today|world|life|space|website|tech|ai|gg|tv|pw|su|ru|cn|co|us|uk|de|fr|jp|kr|tw|hk|sg|my|id|vn|th|ph|in|br|mx|es|it|nl|pl|tr|ae|sa|eg|pk|bd|mm|kh|ua|bet|casino|poker|xxx|adult|sex|porn|cam|chat|group|social|dating|love|fans|money|finance|crypto|market|sale|win|game|games|play|cloud|dev)\b(?:\/\S*)?/i.test(raw)) return '链接';
   if (/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/.test(raw)) return '裸IP';
-  const digits = raw.replace(/[\s\-()]/g, '');
+  const digits = raw.replace(/[\s\-()._/]/g, '');
   if (/(?:\+?86)?1[3-9]\d{9}\b/.test(digits)) return '电话';
-  if (/\+\d[\d\s\-()]{6,}\d/.test(raw)) return '电话'; // 外国号码联系卡（+国家码）
+  if (/\+\d[\d\s\-().]{6,}\d/.test(raw)) return '电话'; // 外国号码联系卡（+国家码）
   if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
-  if (/(qq|QQ号)\s*[:：]?\s*\d{5,12}/.test(raw)) return 'QQ号';
+  if (/(qq|QQ号)\s*[:：]?\s*(?:\d[\s\-]?){5,12}/i.test(raw)) return 'QQ号';
   return null;
 }
 
@@ -77,7 +79,15 @@ const AD_FAMILIES = [
 export function matchAd(text) {
   const flat = squash(text);
   if (!flat) return null;
-  for (const w of AD_STRONG) if (flat.includes(squash(w))) return w;
+  for (const w of AD_STRONG) {
+    const sw = squash(w);
+    if (flat.includes(sw)) return w;
+    // 中文强词夹字母/数字（色a情、赌1博）也算；英文强词不夹字匹配，免得跨词误伤
+    if (/[\u4e00-\u9fff]/.test(sw) && sw.length >= 2) {
+      const re = new RegExp([...sw].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[a-z0-9]{0,6}'));
+      if (re.test(flat)) return w;
+    }
+  }
   let hits = 0;
   let first = null;
   for (const fam of AD_FAMILIES) {
@@ -98,8 +108,8 @@ export function matchBlocked(text, blockedKeywords, opts = {}) {
   const raw = normalizeText(String(text || '')).trim();
   if (!raw) return null;
   if (/@(?:\s*[A-Za-z0-9_]){3,}/.test(raw)) return '@用户名'; // @ u s e r 逐字空格也算
-  const compact = raw.replace(/。/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
-  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(compact) || /tg:\s*\/\/join/i.test(raw)) return '群组链接';
+  const compact = raw.replace(/[。·・•‧]/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
+  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(compact) || /(?:tg|telegram):\s*\/\//i.test(raw)) return '群组链接';
   const ad = matchAd(raw);
   if (ad) return ad;
   const flat = squash(raw);
@@ -126,9 +136,13 @@ export function matchBlocked(text, blockedKeywords, opts = {}) {
 export function messageText(msg) {
   if (!msg) return '';
   const parts = [msg.text, msg.caption, msg.author_signature,
-    msg.contact?.first_name, msg.contact?.last_name, msg.contact?.phone_number,
-    msg.venue?.title, msg.venue?.address, msg.poll?.question,
+    msg.contact?.first_name, msg.contact?.last_name, msg.contact?.phone_number, msg.contact?.vcard,
+    msg.venue?.title, msg.venue?.address, msg.poll?.question, msg.poll?.explanation,
     ...(msg.poll?.options || []).map((o) => o.text),
+    msg.checklist?.title, ...(msg.checklist?.tasks || []).map((t) => t.text),
+    msg.game?.title, msg.game?.description, msg.game?.text,
+    msg.invoice?.title, msg.invoice?.description,
+    msg.web_app_data?.data, msg.giveaway?.prize_description, msg.giveaway_winners?.prize_description,
     msg.document?.file_name, msg.video?.file_name, msg.audio?.file_name, msg.audio?.title, msg.audio?.performer,
     msg.sticker?.set_name, msg.sticker?.emoji, msg.animation?.file_name, msg.voice?.file_name];
   if (msg.from) parts.push(msg.from.first_name, msg.from.last_name, msg.from.username);
@@ -140,7 +154,12 @@ export function messageText(msg) {
   if (msg.forward_from) parts.push(msg.forward_from.first_name, msg.forward_from.username);
   if (msg.forward_sender_name) parts.push(msg.forward_sender_name);
   // 不查引用文本：引用的是别人的话，访客引用管理员/机器人消息不该被封
-  for (const e of [...(msg.entities || []), ...(msg.caption_entities || [])]) if (e.url) parts.push(e.url);
+  for (const e of [...(msg.entities || []), ...(msg.caption_entities || [])]) {
+    if (e.url) parts.push(e.url);
+    // text_mention 正文里没有 @，但点开就是对方主页，按 @用户名算
+    if (e.user?.username) parts.push(`@${e.user.username}`);
+    if (e.user?.first_name) parts.push(e.user.first_name);
+  }
   const rows = msg.reply_markup?.inline_keyboard || [];
   for (const row of rows) for (const b of row || []) parts.push(b.text, b.url);
   return parts.filter(Boolean).join(' ');
