@@ -33,7 +33,7 @@ export function normalize(raw) {
   pm.verifiedDays = Math.min(30, Math.max(0, Number(pm.verifiedDays) || DEFAULTS.verifiedDays));
   pm.verifyTimeoutMinutes = Math.min(1440, Math.max(1, Number(pm.verifyTimeoutMinutes) || 3));
   pm.verifyPassedDeleteSec = Number.isFinite(Number(pm.verifyPassedDeleteSec)) && Number(pm.verifyPassedDeleteSec) >= 0
-    ? Number(pm.verifyPassedDeleteSec) : 60;
+    ? Math.min(86400, Number(pm.verifyPassedDeleteSec)) : 60;
   pm.maxVerifyFailures = Math.min(100, Math.max(1, Number(pm.maxVerifyFailures) || 2));
   pm.autoReplyCooldownMinutes = Math.min(10080, Math.max(0, Number(pm.autoReplyCooldownMinutes) || 0));
   pm.autoReplyDeleteSec = Number.isFinite(Number(pm.autoReplyDeleteSec)) && Number(pm.autoReplyDeleteSec) >= 0 ? Math.min(86400, Number(pm.autoReplyDeleteSec)) : 5;
