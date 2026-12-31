@@ -2,7 +2,7 @@
 import assert from 'node:assert';
 import { handleUpdate, handleScheduled } from '../src/bot.js';
 import worker from '../src/index.js';
-import { matchBlocked, matchLinkContact, matchAd } from '../src/filter.js';
+import { matchBlocked, matchLinkContact, matchAd, messageText } from '../src/filter.js';
 
 const ADMIN = 900000001;
 const VISITOR = 111222333;
@@ -371,7 +371,7 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   console.log('audit1230 filter ok');
 }
 {
-  // 旧挑战过期新建：旧索引被清，定时任务不封正在答新题的人
+  // 旧挑战已过期：再发消息按超时封禁（2026-12-31 改，防换题绕过）；已信任/已解封不误封
   const { env, store } = makeEnv();
   await handleUpdate(env, msg(VISITOR, '/start', 83));
   const oldKey = [...store.keys()].find((k) => k.startsWith('chal:'));
@@ -379,11 +379,9 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   store.set(oldKey, JSON.stringify(oldState));
   const idx = JSON.parse(store.get('chalindex')); idx[0].expiresAt = Date.now() - 1000;
   store.set('chalindex', JSON.stringify(idx));
-  await handleUpdate(env, msg(VISITOR, '在吗', 84)); // 新建挑战
-  assert.ok(!store.has(oldKey), 'old challenge cleared on new');
-  assert.equal(JSON.parse(store.get('chalindex')).length, 1, 'old index removed');
-  await handleScheduled(env);
-  assert.ok(!store.has(`banned:${VISITOR}`), 'new challenge answerer not banned by old');
+  await handleUpdate(env, msg(VISITOR, '在吗', 84)); // 已超时：直接封禁，不能换新题绕过
+  assert.ok(!store.has(oldKey), 'old challenge cleared');
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'expired challenge message -> timeout ban');
   // 已信任/已解封：旧挑战定时不封
   for (const mode of ['trusted', 'unbanned']) {
     const e = makeEnv();
@@ -406,7 +404,7 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   const rows = calls.find((c) => c.method === 'editMessageCaption').body.reply_markup.inline_keyboard.flat();
   assert.ok(rows.some((b) => b.text === '2/2'), 'trusted page label clamped');
   assert.ok(rows.some((b) => b.callback_data === `adm:untrust:${ids[5]}`), 'trusted remove button matches page');
-  // 伪造表头：正文里的 👤 行不能当访客；真表头仍可解析
+  // 伪造表头：表头文字一律不解析（访客可伪造），只认 fwd 映射
   const e2 = makeEnv();
   e2.store.set('dm:last', JSON.stringify({ uid: '300000001', tag: '1' }));
   e2.store.set('lastact:300000001', String(Date.now()));
@@ -415,7 +413,8 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   assert.ok(sendsTo(e2.calls, ADMIN).some((c) => /不是访客消息/.test(c.body.text)), 'forged header prompted');
   const e3 = makeEnv();
   await handleUpdate(e3.env, { message: { message_id: 86, from: { id: ADMIN, first_name: 'A' }, chat: { id: ADMIN, type: 'private' }, text: '回复', reply_to_message: { message_id: 998, text: '🤖 @bot_one\n👤 T (300000002)\n👤 Fake (300000999)' } } });
-  assert.ok(e3.calls.some((c) => c.method === 'copyMessage' && c.body.chat_id === 300000002), 'real header parsed, body forgery ignored');
+  assert.ok(!e3.calls.some((c) => c.method === 'copyMessage'), 'header text never parsed (forgeable), mapping only');
+  assert.ok(sendsTo(e3.calls, ADMIN).some((c) => /不是访客消息/.test(c.body.text)), 'unmapped quote prompted');
   console.log('audit1230 panel/header ok');
 }
 {
@@ -439,5 +438,133 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   console.log('audit1230 ttl/seed ok');
 }
 
+
+// 2026-12-31 自检修复：协议/邮箱/点分电话/中点域名/黄赌毒夹字、联系卡任意格式、
+// 审核字段补全、欢迎语长延迟不拖验证、跨机器人挑战索引、屏蔽池候选按消息、
+// fwd 撞号、滑动限流、白名单播种、面板编辑失败兜底、子二投票转发
+{
+  assert.equal(matchLinkContact('tg://resolve?domain=spamchannel'), '群组链接', 'tg resolve link');
+  assert.equal(matchBlocked('tg://resolve?domain=spamchannel', ''), '群组链接');
+  assert.equal(matchLinkContact('联系 a@b.co'), '邮箱', 'short email');
+  assert.equal(matchLinkContact('电话 138.0013.8000'), '电话', 'dotted phone');
+  assert.equal(matchLinkContact('spam.bet'), '链接', 'bet TLD');
+  assert.equal(matchLinkContact('spam.co'), '链接', 'co TLD');
+  assert.equal(matchBlocked('t·me/spam', ''), '群组链接', 'middle dot t.me');
+  assert.equal(matchLinkContact('example·com'), '链接', 'middle dot domain');
+  assert.equal(matchLinkContact('qq 1 2 3 4 5 6'), 'QQ号', 'spaced qq');
+  assert.ok(matchAd('色a情'), 'porn interposed letter');
+  assert.ok(matchAd('赌1博'), 'gambling interposed digit');
+  assert.equal(matchAd('今天天气不错'), null, 'benign not ad');
+  assert.ok(messageText({ contact: { first_name: 'A', vcard: 'URL:https://spam.example' } }).includes('spam.example'), 'vcard audited');
+  assert.ok(messageText({ poll: { question: 'q', options: [], explanation: '广告词' } }).includes('广告词'), 'poll explanation audited');
+  assert.ok(messageText({ text: '点我', entities: [{ type: 'text_mention', user: { username: 'spamchannel' } }] }).includes('@spamchannel'), 'text_mention audited');
+  assert.ok(messageText({ checklist: { title: '清单', tasks: [{ text: '广告任务' }] } }).includes('广告任务'), 'checklist audited');
+  // 外国号码无 + 号联系卡也封
+  const e1 = makeEnv(); e1.store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(e1.env, { message: { message_id: 90, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, contact: { phone_number: '447911123456', first_name: 'John' } } });
+  assert.equal(e1.store.get(`banned:${VISITOR}`), '1', 'contact card any format banned');
+  console.log('audit1231 filter ok');
+}
+{
+  // 欢迎图失败 + 欢迎语 60 秒删除：验证题立即发，不被 sleep 拖住；删除走定时索引
+  const { env, calls, store, flags } = makeEnv({ verifyPassedDeleteSec: 60 });
+  flags.failPhoto = true;
+  const t0 = Date.now();
+  await handleUpdate(env, msg(VISITOR, '/start', 91));
+  assert.ok(Date.now() - t0 < 10000, 'welcome long delete does not block challenge');
+  assert.equal(challenges(calls).length, 1, 'challenge sent immediately');
+  assert.ok(JSON.parse(store.get('delindex') || '[]').length >= 1, 'welcome delete scheduled');
+  console.log('audit1231 welcome ok');
+}
+{
+  // 双机器人：同一人在子一答对验证，不能删掉子二挑战的定时索引
+  const { env, store } = makeEnv();
+  env.BOT_TOKEN2 = 'tok2'; env.BOT_USERNAME2 = 'bot_two';
+  store.set('config:panel:1', store.get('config:panel'));
+  store.set('config:panel:2', store.get('config:panel'));
+  const env1 = { ...env, BOT_TAG: '1', BOT_TOKEN1: 'tok1' };
+  await handleUpdate(env1, msg(VISITOR, '/start', 92));
+  const chalKey = [...store.keys()].find((k) => k.startsWith('chal:'));
+  const dbId = chalKey.slice(5);
+  const state = JSON.parse(store.get(chalKey));
+  store.set('chalindex', JSON.stringify([
+    { dbId, uid: String(VISITOR), expiresAt: state.expiresAt, tag: '1' },
+    { dbId: '2:otherchal', uid: String(VISITOR), expiresAt: state.expiresAt, tag: '2' },
+  ]));
+  const rightIdx = state.options.indexOf(state.answer);
+  await handleUpdate(env1, { callback_query: { id: 'c9', from: { id: VISITOR }, message: { message_id: 901, chat: { id: VISITOR, type: 'private' } }, data: `v:${dbId}:${rightIdx}` } });
+  const idx = JSON.parse(store.get('chalindex'));
+  assert.deepEqual(idx.map((x) => x.dbId), ['2:otherchal'], 'other bot challenge index kept');
+  console.log('audit1231 cross-bot challenge ok');
+}
+{
+  // 屏蔽池候选按转发消息记：访客后发正常话，点第一条按钮仍加第一条文案
+  const { env, calls, store } = makeEnv({ autoReplyEnabled: false });
+  store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(env, msg(VISITOR, '第一条文案甲', 93));
+  const fwdKey = [...store.keys()].find((k) => k.startsWith('fwd:'));
+  const fwdId = Number(fwdKey.split(':').pop());
+  store.delete(`msgrate:${VISITOR}`);
+  await handleUpdate(env, msg(VISITOR, '第二条正常话', 94));
+  await handleUpdate(env, { callback_query: { id: 'cb9', from: { id: ADMIN }, message: { message_id: fwdId, chat: { id: ADMIN, type: 'private' } }, data: `adm:block:1:${VISITOR}` } });
+  const kw = JSON.parse(store.get('config:panel')).pmBot.blockedKeywords;
+  assert.ok(kw.includes('第一条文案甲'), `block candidate per message: ${kw}`);
+  assert.ok(!kw.includes('第二条正常话'), 'later message not added to pool');
+  assert.equal(store.get(`banned:${VISITOR}`), '1');
+  console.log('audit1231 blockcand ok');
+}
+{
+  // fwd 映射带投递 tag：子二聊天引用同号消息不误发；滑动窗口限流；白名单播种
+  const { env, calls, store } = makeEnv();
+  env.BOT_TOKEN2 = 'tok2'; env.BOT_USERNAME2 = 'bot_two';
+  store.set('config:panel:1', store.get('config:panel'));
+  store.set('config:panel:2', store.get('config:panel'));
+  store.set('fwd:1:777', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
+  store.set('adm_selected_bot:' + ADMIN, '1');
+  await handleUpdate({ ...env, BOT_TAG: '2', BOT_TOKEN: 'tok2', BOT_TOKEN1: 'tok1' },
+    { message: { message_id: 95, from: { id: ADMIN, first_name: 'A' }, chat: { id: ADMIN, type: 'private' }, text: '回复', reply_to_message: { message_id: 777, text: '面板' } } });
+  assert.ok(!calls.some((c) => c.method === 'copyMessage' && c.body.chat_id === VISITOR), 'bot2 quote same msg id not misrouted');
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /不是访客消息/.test(c.body.text)), 'bot2 quote prompted');
+  // 滑动窗口：窗口内已有 3 条时间戳，第 4 条丢弃
+  const e2 = makeEnv({ autoReplyEnabled: false });
+  e2.store.set(`verified:${VISITOR}`, '1');
+  const now = Date.now();
+  e2.store.set(`msgrate:${VISITOR}`, JSON.stringify({ stamps: [now - 4000, now - 3000, now - 2000] }));
+  await handleUpdate(e2.env, msg(VISITOR, '你好呀', 96));
+  assert.equal(sendsTo(e2.calls, ADMIN).length, 0, 'sliding window 4th dropped');
+  // 白名单索引缺失时封禁不抹旧白名单
+  const e3 = makeEnv();
+  e3.store.set('trusted:300000777', '1');
+  e3.store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(e3.env, msg(VISITOR, '广告来了', 97));
+  assert.equal(e3.store.get(`banned:${VISITOR}`), '1');
+  assert.ok(JSON.parse(e3.store.get('trustedindex:all')).includes('300000777'), 'trusted index seeded on ban');
+  console.log('audit1231 routing/rate/trusted ok');
+}
+{
+  // 面板编辑失败发新面板；子二投票转发到子一
+  const { env, calls, store } = makeEnv();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const method = String(url).split('/').pop();
+    if (method.startsWith('editMessage')) {
+      calls.push({ url: String(url), method, body: JSON.parse(opts.body) });
+      return { status: 200, json: async () => ({ ok: false, description: 'message to edit not found' }) };
+    }
+    return origFetch(url, opts);
+  };
+  await handleUpdate(env, { callback_query: { id: 'cp9', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: 'adm:keywords' } });
+  globalThis.fetch = origFetch;
+  assert.ok(sendsTo(calls, ADMIN).some((c) => /屏蔽词/.test(c.body.text || '')), 'panel fallback sends new panel');
+  const e2 = makeEnv({ autoReplyEnabled: false });
+  e2.env.BOT_TOKEN2 = 'tok2'; e2.env.BOT_USERNAME2 = 'bot_two';
+  e2.store.set('config:panel:2', e2.store.get('config:panel'));
+  e2.store.set(`verified:2:${VISITOR}`, '1');
+  await handleUpdate({ ...e2.env, BOT_TAG: '2', BOT_TOKEN: 'tok2', BOT_TOKEN1: 'tok1' },
+    { message: { message_id: 98, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, poll: { question: '选哪个', options: [{ text: '甲' }, { text: '乙' }], is_anonymous: true, type: 'regular' } } });
+  const poll = e2.calls.find((c) => c.method === 'sendPoll');
+  assert.ok(poll && poll.body.chat_id === ADMIN && poll.url.includes('/bottok1/'), 'bot2 poll relayed to admin via bot1');
+  console.log('audit1231 panel/poll ok');
+}
 
 console.log('all fixes tests passed');
