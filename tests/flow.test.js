@@ -205,7 +205,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.match(fwds[1].body.text, /@bot_two/);
   assert.deepEqual(JSON.parse(store.get('dm:last')), { uid: String(B), tag: '2' });
   const fwdIdOf = (uid) => Number([...store.keys()]
-    .find((k) => k.startsWith('fwd:') && JSON.parse(store.get(k)).uid === String(uid)).slice(4));
+    .find((k) => k.startsWith('fwd:') && JSON.parse(store.get(k)).uid === String(uid)).split(':').pop());
 
   calls.length = 0;
   await handleUpdate({ ...env, BOT_TAG: '1' }, msg(ADMIN, '回复最新', 21));
@@ -406,14 +406,17 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
 
   // blockcand 分开：同一访客两边发不同文案，点子一那条的按钮只加子一文案/只封子一
   store.set(`verified:2:${VISITOR}`, '1');
+  store.delete(`lastact:1:${VISITOR}`); // 新一轮首条才带加入屏蔽池按钮
   await handleUpdate(env1, msg(VISITOR, '子一文案甲', 75));
   await handleUpdate(env2, msg(VISITOR, '子二文案乙', 76));
   assert.equal(JSON.parse(store.get(`blockcand:1:${VISITOR}`)).text, '子一文案甲');
   assert.equal(JSON.parse(store.get(`blockcand:2:${VISITOR}`)).text, '子二文案乙');
   assert.ok(!store.has(`blockcand:${VISITOR}`));
+  const blockMsgId = Number([...store.keys()]
+    .find((k) => k.startsWith('blockcandmsg:') && JSON.parse(store.get(k)).text === '子一文案甲').split(':').pop());
   await handleUpdate(env1, {
     callback_query: {
-      id: 'cq-block1', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } },
+      id: 'cq-block1', from: { id: ADMIN }, message: { message_id: blockMsgId, chat: { id: ADMIN, type: 'private' } },
       data: `adm:block:1:${VISITOR}`,
     },
   });
@@ -820,7 +823,7 @@ for (const [tag, tok] of [['1', 'tok1'], ['2', 'tok2']]) {
   assert.ok(sendsTo(calls, ADMIN).some((c) => c.body.text === '已超过10分钟未往来，消息未发送'), 'admin prompted');
 
   // 引用选中访客不受 10 分钟限制（fuun 2026-12-28 定：默认打字 10 分，选中回复不受限制）
-  const fwdId = Number([...store.keys()].find((k) => k.startsWith('fwd:')).slice(4));
+  const fwdId = Number([...store.keys()].find((k) => k.startsWith('fwd:')).split(':').pop());
   calls.length = 0;
   const quote = msg(ADMIN, '引用回复', 144);
   quote.message.reply_to_message = { message_id: fwdId };
