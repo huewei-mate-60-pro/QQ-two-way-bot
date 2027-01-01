@@ -1,0 +1,22 @@
+name: QQ-Bot Auto Sync
+on:
+  schedule:
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: github.repository != 'huewei-mate-60-pro/QQ-two-way-bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          git remote add upstream https://github.com/huewei-mate-60-pro/QQ-two-way-bot.git
+          git fetch upstream
+          git config user.name QQDaD
+          git config user.email QQDaD@users.noreply.github.com
+          git merge upstream/main --no-edit || git merge --abort
+          git push
