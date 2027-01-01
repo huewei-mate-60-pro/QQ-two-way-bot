@@ -5,6 +5,7 @@ export async function tg(env, method, body) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(20000), // Telegram 卡住别把整个 handler 拖死
     });
     const data = await r.json().catch(() => null);
     if (!data?.ok) console.error('tg failed', method, data?.description || r.status);
@@ -24,6 +25,7 @@ export async function tgUpload(env, method, fields, fileField, blob, filename) {
     const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
       method: 'POST',
       body: form,
+      signal: AbortSignal.timeout(30000),
     });
     const data = await r.json().catch(() => null);
     if (!data?.ok) console.error('tg upload failed', method, data?.description || r.status);

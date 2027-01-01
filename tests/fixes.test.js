@@ -403,7 +403,7 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   assert.ok(cap.includes('6.') && cap.includes(ids[5]), `trusted page clamped list: ${cap}`);
   const rows = calls.find((c) => c.method === 'editMessageCaption').body.reply_markup.inline_keyboard.flat();
   assert.ok(rows.some((b) => b.text === '2/2'), 'trusted page label clamped');
-  assert.ok(rows.some((b) => b.callback_data === `adm:untrust:${ids[5]}`), 'trusted remove button matches page');
+  assert.ok(rows.some((b) => b.callback_data === `adm:untrust:1:${ids[5]}`), 'trusted remove button matches page');
   // 伪造表头：表头文字一律不解析（访客可伪造），只认 fwd 映射
   const e2 = makeEnv();
   e2.store.set('dm:last', JSON.stringify({ uid: '300000001', tag: '1' }));
@@ -566,5 +566,140 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
   assert.ok(poll && poll.body.chat_id === ADMIN && poll.url.includes('/bottok1/'), 'bot2 poll relayed to admin via bot1');
   console.log('audit1231 panel/poll ok');
 }
+
+// ---- audit 2027-01-01 ----
+{
+  // 过滤绕过：繁体黄赌毒/同形字/声调拼音/括号点/逗号点/空格邮箱/裸 t.me/点分隔 @/QQ 点分/微信数字号/钱包
+  assert.equal(matchBlocked('黃片', ''), '黄片', 'traditional huangpian');
+  assert.equal(matchBlocked('賭博', ''), '赌博', 'traditional dubo');
+  assert.equal(matchBlocked('guǎnggào', '广告'), '广告', 'tone pinyin');
+  assert.equal(matchBlocked('guаnggao', '广告'), '广告', 'cyrillic homoglyph');
+  assert.equal(matchBlocked('广©告', '广告'), '广告', 'symbol interposed');
+  assert.equal(matchBlocked('t[.]me/abc', ''), '群组链接', 'bracket dot t.me');
+  assert.equal(matchBlocked('t.me', ''), '群组链接', 'bare t.me');
+  assert.equal(matchBlocked('@ab.cd', ''), '@用户名', 'dot separated handle');
+  assert.equal(matchLinkContact('example(.)com'), '链接', 'paren dot domain');
+  assert.equal(matchLinkContact('example,com'), '链接', 'comma dot domain');
+  assert.equal(matchLinkContact('name @ gmail . com'), '邮箱', 'spaced email');
+  assert.equal(matchLinkContact('QQ:1.2.3.4.5.6'), '裸IP', 'dotted qq digits');
+  assert.equal(matchLinkContact('扣扣123456'), 'QQ号', 'koukou qq');
+  assert.equal(matchLinkContact('微信123456'), '微信号', 'wechat numeric id');
+  assert.equal(matchLinkContact('加v: abc12345'), '微信号', 'jia v wechat');
+  assert.equal(matchLinkContact('example.abc/path'), '链接', 'unknown suffix with path');
+  assert.ok(messageText({ text: 'hi', via_bot: { username: 'gifbot' } }).includes('@gifbot'), 'via_bot audited');
+  assert.ok(messageText({ text: 'hi', reply_markup: { inline_keyboard: [[{ text: '开', web_app: { url: 'https://example.com/app' } }]] } }).includes('example.com'), 'web_app url audited');
+  assert.equal(matchBlocked('你好呀，今天天气不错', '广告'), null, 'normal chat ok');
+  assert.equal(matchBlocked('hello, world', '广告'), null, 'english comma ok');
+  console.log('audit0101 filter ok');
+}
+{
+  // 改机器人简介：文字简介要保存（旧版少 break 掉进数字校验保存不了）
+  const { env, calls, store } = makeEnv();
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'botdesc', panelMsgId: 901 }));
+  await handleUpdate(env, msg(ADMIN, '新的简介文字', 201));
+  assert.equal(JSON.parse(store.get('config:panel')).pmBot.botDescriptionText, '新的简介文字', 'botdesc saved');
+  assert.ok(calls.some((c) => c.method === 'setMyDescription'), 'botdesc applied');
+  console.log('audit0101 botdesc ok');
+}
+{
+  // 面板导航清悬着的设置输入，管理员下一句正常回复访客
+  const { env, calls, store } = makeEnv();
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'welcome', panelMsgId: 901 }));
+  store.set('dm:last', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
+  store.set(`lastact:${VISITOR}`, String(Date.now()));
+  await handleUpdate(env, { callback_query: { id: 'ch1', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: 'adm:home' } });
+  assert.ok(!store.has(`adm_input:${ADMIN}`), 'pending cleared on navigation');
+  calls.length = 0;
+  await handleUpdate(env, msg(ADMIN, '你好呀', 202));
+  assert.ok(calls.some((c) => c.method === 'copyMessage' && c.body.chat_id === VISITOR), 'admin reply not swallowed as setting');
+  // 别的机器人的命令不转发给访客
+  calls.length = 0;
+  await handleUpdate(env, msg(ADMIN, '/start@other_bot', 203));
+  assert.ok(!calls.some((c) => c.method === 'copyMessage'), 'other bot command not forwarded');
+  console.log('audit0101 pending/otherbot ok');
+}
+{
+  // 未验证发链接直接封；连发干净话后塞链接也不能靠限流绕过
+  const e1 = makeEnv();
+  await handleUpdate(e1.env, msg(VISITOR, '看 example.com 好', 211));
+  assert.equal(e1.store.get(`banned:${VISITOR}`), '1', 'unverified link banned');
+  assert.equal(challenges(e1.calls).length, 0, 'no challenge for link spammer');
+  const e2 = makeEnv();
+  e2.store.set(`verified:${VISITOR}`, '1');
+  const now = Date.now();
+  e2.store.set(`msgrate:${VISITOR}`, JSON.stringify({ stamps: [now - 3000, now - 2000, now - 1000] }));
+  await handleUpdate(e2.env, msg(VISITOR, '看 example.com 好', 212));
+  assert.equal(e2.store.get(`banned:${VISITOR}`), '1', 'link after rate limit still banned');
+  // 昵称命中屏蔽词 /start 就封
+  const e3 = makeEnv();
+  await handleUpdate(e3.env, { message: { message_id: 213, from: { id: VISITOR, first_name: '广告人' }, chat: { id: VISITOR, type: 'private' }, text: '/start' } });
+  assert.equal(e3.store.get(`banned:${VISITOR}`), '1', 'blocked nickname banned on start');
+  console.log('audit0101 risky/name ok');
+}
+{
+  // 黑名单里的人加白名单：先解封再信任
+  const { env, store } = makeEnv();
+  store.set(`banned:${VISITOR}`, '1');
+  store.set('bannedindex:1', JSON.stringify([String(VISITOR)]));
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'addtrust', panelMsgId: 901 }));
+  await handleUpdate(env, msg(ADMIN, String(VISITOR), 221));
+  assert.ok(!store.has(`banned:${VISITOR}`), 'trust unbans first');
+  assert.equal(store.get(`trusted:${VISITOR}`), '1', 'trusted after unban');
+  console.log('audit0101 trust-banned ok');
+}
+{
+  // 配置读失败拒绝处理，不用空屏蔽池放行；保存也不冲掉真实配置
+  const { env, calls, store } = makeEnv();
+  const origGet = env.TOPIC_MAP.get;
+  env.TOPIC_MAP.get = async (k, o) => { if (k === 'config:panel') throw new Error('kv down'); return origGet(k, o); };
+  store.set(`verified:${VISITOR}`, '1');
+  await handleUpdate(env, msg(VISITOR, '广告来了', 231));
+  assert.equal(sendsTo(calls, ADMIN).length, 0, 'load error drops update');
+  assert.ok(!store.has(`banned:${VISITOR}`), 'load error no half processing');
+  const { saveConfig } = await import('../src/config.js');
+  const before = store.get('config:panel');
+  assert.equal(await saveConfig(env, { __loadError: true }, { blockedKeywords: '' }), null, 'save refused on load error');
+  assert.equal(store.get('config:panel'), before, 'config not overwritten');
+  console.log('audit0101 loaderror ok');
+}
+{
+  // 面板图地址要签名，猜地址拿不到
+  const { env, store } = makeEnv();
+  env.WEBHOOK_SECRET = 'test-secret';
+  store.set('panel_img:1', new Uint8Array([137, 80, 78, 71]).buffer);
+  const ctx = { waitUntil() {} };
+  const noSig = await worker.fetch(new Request('https://x.workers.dev/welcome-img?bot=1&kind=panel'), env, ctx);
+  assert.equal(noSig.status, 403, 'panel image unsigned forbidden');
+  const { panelImageSig } = await import('../src/config.js');
+  const sig = await panelImageSig(env, '1');
+  const withSig = await worker.fetch(new Request(`https://x.workers.dev/welcome-img?bot=1&kind=panel&s=${sig}`), env, ctx);
+  assert.equal(withSig.status, 200, 'panel image signed ok');
+  console.log('audit0101 panelimg sig ok');
+}
+{
+  // 解封保留页码；欢迎语文字走定时删除不拖验证题；跨机器人回复位置
+  const e1 = makeEnv();
+  const ids = Array.from({ length: 11 }, (_, i) => String(200000001 + i));
+  e1.store.set('bannedindex:1', JSON.stringify(ids));
+  await handleUpdate(e1.env, { callback_query: { id: 'cu1', from: { id: ADMIN }, message: { message_id: 901, chat: { id: ADMIN, type: 'private' } }, data: `adm:unban:1:${ids[5]}` } });
+  const cap = e1.calls.find((c) => c.method === 'editMessageCaption')?.body.caption || '';
+  assert.ok(cap.includes('6.'), `unban keeps page: ${cap}`);
+  const e2 = makeEnv({ welcomeImageUrl: '', verifyPassedDeleteSec: 5 });
+  await handleUpdate(e2.env, msg(VISITOR, '/start', 241));
+  assert.equal(challenges(e2.calls).length, 1, 'challenge after welcome text');
+  assert.ok(JSON.parse(e2.store.get('delindex') || '[]').length >= 1, 'welcome text scheduled delete');
+  const e3 = makeEnv();
+  e3.env.BOT_TOKEN2 = 'tok2'; e3.env.BOT_USERNAME2 = 'bot_two';
+  e3.store.set('config:panel:1', e3.store.get('config:panel'));
+  e3.store.set('config:panel:2', e3.store.get('config:panel'));
+  e3.store.set('dm:last', JSON.stringify({ uid: String(VISITOR), tag: '2' }));
+  e3.store.set(`lastact:2:${VISITOR}`, String(Date.now()));
+  await handleUpdate({ ...e3.env, BOT_TAG: '1', BOT_TOKEN: 'tok1', BOT_TOKEN1: 'tok1' },
+    { message: { message_id: 242, from: { id: ADMIN, first_name: 'A' }, chat: { id: ADMIN, type: 'private' }, location: { latitude: 1.5, longitude: 2.5 } } });
+  const loc = e3.calls.find((c) => c.method === 'sendLocation');
+  assert.ok(loc && loc.body.chat_id === VISITOR && loc.url.includes('/bottok2/'), 'cross-bot location reply');
+  console.log('audit0101 page/welcome/location ok');
+}
+
 
 console.log('all fixes tests passed');

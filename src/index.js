@@ -1,7 +1,7 @@
 // QQ 双向机器人 — Worker 入口
 import { handleUpdate, handleScheduled } from './bot.js';
 import { tg } from './telegram.js';
-import { adminIds, loadConfig } from './config.js';
+import { adminIds, loadConfig, panelImageSig } from './config.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -9,6 +9,9 @@ export default {
     if (url.pathname === '/welcome-img' || url.pathname === '/welcome-img.jpg') {
       const tag = ['1', '2', 'selector'].includes(url.searchParams.get('bot')) ? url.searchParams.get('bot') : '1';
       const kind = url.searchParams.get('kind') === 'panel' ? 'panel' : 'welcome';
+      if (kind === 'panel' && url.searchParams.get('s') !== await panelImageSig(env, tag)) {
+        return new Response('forbidden', { status: 403 }); // 面板图只给管理员，地址要带签名
+      }
       const got = await env.TOPIC_MAP.getWithMetadata(`${kind}_img:${tag}`, { type: 'arrayBuffer' }).catch(() => null);
       if (!got?.value) return new Response('not found', { status: 404 });
       return new Response(got.value, { headers: { 'Content-Type': (got.metadata?.ct && got.metadata.ct !== 'application/octet-stream') ? got.metadata.ct : 'image/jpeg', 'Cache-Control': 'public, max-age=86400', 'Content-Length': String(got.value.byteLength) } });
@@ -26,7 +29,8 @@ export default {
       const botEnv = isBot2
         ? { ...env, BOT_TOKEN: env.BOT_TOKEN2, BOT_USERNAME: env.BOT_USERNAME2 || env.BOT_USERNAME, BOT_TAG: '2' }
         : env;
-      const { pm } = await loadConfig(botEnv);
+      const { pm, loadError } = await loadConfig(botEnv);
+      if (loadError) return Response.json({ ok: false, error: '配置读取失败，请重试' }, { status: 503 });
       const results = {};
       results.setWebhook = await tg(botEnv, 'setWebhook', {
         // 子二 webhook 走 /webhook?bot=2：部署 assets run_worker_first 不含

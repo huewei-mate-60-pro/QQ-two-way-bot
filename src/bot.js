@@ -1,6 +1,6 @@
 // QQ 双向机器人 — 主逻辑
 // 访客：验证 -> 转发给管理员；管理员：按钮面板 + 直接打字回复。
-import { loadConfig, saveConfig, isAdmin, adminIds, parseKeywords } from './config.js';
+import { loadConfig, saveConfig, isAdmin, adminIds, parseKeywords, panelImageSig } from './config.js';
 import { matchBlocked, matchLinkContact, messageText, isForwarded } from './filter.js';
 import { tg, tgUpload, esc } from './telegram.js';
 
@@ -138,7 +138,15 @@ function fmtTime(ts) {
   if (!ts || !Number.isFinite(Number(ts))) return '';
   return new Date(Number(ts)).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 }
+// 显示名去掉换行：昵称里塞换行能伪造转发表头/名单行，误导管理员封错人
+function cleanName(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
+
 async function recordBlocked(env, user, reason, preview, hit) {
+  // 手动封禁/超时封禁只有 id 没名字时，从 /start 记录补名字，黑名单别只剩 id
+  if (!user.first_name) {
+    const rec = await getJSON(env, scopedKey(env, 'startuser', user.id));
+    if (rec?.name) user = { ...user, first_name: rec.name, username: user.username || rec.username || '' };
+  }
   // 封禁原因存 KV（子机器人没有 D1 也能看）：双机器人 blockedlog:<tag>:<uid>，
   // 单机器人 blockedlog:<uid>，和黑名单一样按机器人分开。
   await put(env, scopedKey(env, 'blockedlog', user.id), {
@@ -373,7 +381,8 @@ async function storeWelcomeImage(env, fileId, tag, kind = 'welcome') {
     const ext = filePath.split('.').pop().toLowerCase();
     const ct = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[ext] || 'image/jpeg';
     await kv(env).put(`${kind}_img:${tag}`, buf, { metadata: { ct } });
-    return `${env.WORKER_ORIGIN}/welcome-img?bot=${tag}&kind=${kind}&v=${Date.now()}`;
+    const sig = kind === 'panel' ? await panelImageSig(env, tag) : '';
+    return `${env.WORKER_ORIGIN}/welcome-img?bot=${tag}&kind=${kind}&v=${Date.now()}${sig ? `&s=${sig}` : ''}`;
   } catch { return null; }
 }
 async function imageForDisplay(env, img, tag) {
@@ -515,7 +524,15 @@ async function setTrusted(env, uid, on) {
   const next = on ? (ids.includes(String(uid)) ? ids : [...ids, String(uid)]) : ids.filter((x) => x !== String(uid));
   await put(env, scopedKey(env, 'trustedindex', 'all'), next);
 }
+// 加入白名单：人还在黑名单里时先解封再信任，别出现“已加白名单但仍被封”
+async function trustUser(env, uid) {
+  const wasBanned = (await get(env, bannedKey(env, uid))) === '1';
+  if (wasBanned) await unbanUser(env, uid);
+  await setTrusted(env, uid, true);
+  return wasBanned;
+}
 async function section(env, pm, chatId, msgId, name, page = 0) {
+  page = Math.max(0, Math.floor(Number(page) || 0));
   if (name === 'banned') {
     const ids = await bannedIds(env); // 只列当前选中机器人，读索引不读 list（list 有延迟）
     let logs = {};
@@ -528,20 +545,20 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     }
     // 每人一行：id + 封禁原因 + 原文，如 触发屏蔽词: 原文（KV 记录优先，D1 旧记录兜底）
     // 按封禁时间最新在前
-    const times = {};
-    for (const id of ids) { const l = (await getJSON(env, scopedKey(env, 'blockedlog', id))) || logs[id]; times[id] = Number(l?.at || l?.created_at || 0); }
+    const times = {}; const logById = {};
+    for (const id of ids) { const l = (await getJSON(env, scopedKey(env, 'blockedlog', id))) || logs[id]; logById[id] = l; times[id] = Number(l?.at || l?.created_at || 0); }
     ids.sort((a, b) => times[b] - times[a]);
     const per = 5; const pages = Math.max(1, Math.ceil(ids.length / per)); page = Math.min(Math.max(0, page), pages - 1);
     const pageIds = ids.slice(page * per, page * per + per);
     const lines = [];
     for (const [i, id] of pageIds.entries()) {
-      const log = (await getJSON(env, scopedKey(env, 'blockedlog', id))) || logs[id];
+      const log = logById[id];
       if (!log) { lines.push(`${page * per + i + 1}. <code>${esc(id)}</code> 无记录`); continue; }
       const head = log.reason === '违禁词' ? '触发屏蔽词' : (log.reason || '封禁');
-      const who = [log.name, log.username ? `@${log.username}` : ''].filter(Boolean).join(' ');
-      lines.push(`${page * per + i + 1}. ${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(log.hit)}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
+      const who = [cleanName(log.name), log.username ? `@${log.username}` : ''].filter(Boolean).join(' ');
+      lines.push(`${page * per + i + 1}. ${who ? `${esc(who)} ` : ''}<code>${esc(id)}</code> ${esc(head)}${log.hit ? `（命中：${esc(cleanName(log.hit))}）` : ''}${log.at || log.created_at ? `\n🕐 封禁时间：${fmtTime(log.at || log.created_at)}` : ''}`);
     }
-    const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], ...pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${id}` }])];
+    const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], ...pageIds.map((id) => [{ text: `🔓 解封 ${id}`, callback_data: `adm:unban:${page}:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:banned:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:banned:' + page }, { text: '下一页 ➡️', callback_data: `adm:banned:${Math.min(pages - 1, page + 1)}` }]);
     return editPanel(env, chatId, msgId, `🌈 <b>彩名单 · 黑名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
@@ -552,7 +569,7 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     recs.sort((a, b) => Number(b.v?.at || 0) - Number(a.v?.at || 0));
     const per = 5; const pages = Math.max(1, Math.ceil(recs.length / per)); page = Math.min(Math.max(0, page), pages - 1);
     const lines = recs.slice(page * per, page * per + per).map(({ id, v }, i) =>
-      `${page * per + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)${v?.at ? `\n🕐 /start 时间：${fmtTime(v.at)}` : ''}`);
+      `${page * per + i + 1}. ${esc(cleanName(v?.name) || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)${v?.at ? `\n🕐 /start 时间：${fmtTime(v.at)}` : ''}`);
     const rows = pages > 1 ? [[{ text: '⬅️ 上一页', callback_data: `adm:stats:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:stats:' + page }, { text: '下一页 ➡️', callback_data: `adm:stats:${Math.min(pages - 1, page + 1)}` }]] : [];
     return editPanel(env, chatId, msgId, `👥 <b>访客统计</b>\n\n点了 /start 的人：${ids.length} 人\n\n${lines.join('\n') || '暂无'}`, rows);
   }
@@ -591,9 +608,9 @@ async function section(env, pm, chatId, msgId, name, page = 0) {
     const lines = [];
     for (const [i, id] of ids.slice(page * 5, page * 5 + 5).entries()) {
       const v = await getJSON(env, scopedKey(env, 'startuser', id));
-      lines.push(`${page * 5 + i + 1}. ${esc(v?.name || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
+      lines.push(`${page * 5 + i + 1}. ${esc(cleanName(v?.name) || id)}${v?.username ? ` @${esc(v.username)}` : ''} (<code>${esc(id)}</code>)`);
     }
-    const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], [{ text: '➕ 添加白名单', callback_data: 'adm:set:addtrust' }], ...ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 移除 ${id}`, callback_data: `adm:untrust:${id}` }])];
+    const rows = [[{ text: '🚫 黑名单', callback_data: 'adm:banned' }, { text: '🤝 白名单', callback_data: 'adm:trusted' }], [{ text: '➕ 添加白名单', callback_data: 'adm:set:addtrust' }], ...ids.slice(page * 5, page * 5 + 5).map((id) => [{ text: `❌ 移除 ${id}`, callback_data: `adm:untrust:${page}:${id}` }])];
     if (pages > 1) rows.push([{ text: '⬅️ 上一页', callback_data: `adm:trusted:${Math.max(0, page - 1)}` }, { text: `${page + 1}/${pages}`, callback_data: 'adm:trusted:' + page }, { text: '下一页 ➡️', callback_data: `adm:trusted:${Math.min(pages - 1, page + 1)}` }]);
     return editPanel(env, chatId, msgId, `🌈 <b>彩名单 · 白名单</b>（${ids.length} 人）\n\n${lines.join('\n') || '暂无'}`, rows);
   }
@@ -632,6 +649,7 @@ async function applyInput(env, raw, pm, action, msg) {
       pm.botDescriptionText = text;
       // 简介要改选中机器人的：面板在哪个聊天打开，就不能用哪个的 token
       await setDescription({ ...env, BOT_TOKEN: tokenForTag(env, tagOf(env)) }, text); break;
+      break; // 少了 break 会掉进数字校验，文字简介保存不了
     case 'vmins': case 'vtimeout': case 'maxfail': case 'vpassdel': case 'ardel': case 'arcd': {
       const min = ['vpassdel', 'ardel', 'arcd'].includes(action) ? 0 : 1;
       const max = { vmins: 43200, vtimeout: 1440, maxfail: 100, vpassdel: 86400, ardel: 86400, arcd: 10080 }[action];
@@ -644,8 +662,8 @@ async function applyInput(env, raw, pm, action, msg) {
       if (action === 'arcd') pm.autoReplyCooldownMinutes = num;
       break;
     }
-    case 'addtrust': { if (!/^\d+$/.test(text)) return '⚠️ 请输入有效 ID'; await setTrusted(env, text, true); return '✅ 已加入白名单'; }
-    case 'unban': { if (!/^\d+$/.test(text)) return '⚠️ 请输入有效 ID'; await unbanUser(env, text); return '✅ 已解封'; } // 只解当前选中机器人
+    case 'addtrust': { if (!/^\d{1,15}$/.test(text)) return '⚠️ 请输入有效 ID'; const was = await trustUser(env, text); return was ? '✅ 已解封并加入白名单' : '✅ 已加入白名单'; }
+    case 'unban': { if (!/^\d{1,15}$/.test(text)) return '⚠️ 请输入有效 ID'; await unbanUser(env, text); return '✅ 已解封'; } // 只解当前选中机器人
     case 'welcomeimg':
     case 'panelimg': {
       const photo = msg.photo?.[msg.photo.length - 1];
@@ -658,8 +676,8 @@ async function applyInput(env, raw, pm, action, msg) {
     }
     default: return null;
   }
-  await saveConfig(env, raw, pm);
-  return '✅ 已保存';
+  const saved = await saveConfig(env, raw, pm);
+  return saved ? '✅ 已保存' : '⚠️ 保存失败，请重试';
 }
 
 // ---------- 转发 ----------
@@ -723,7 +741,7 @@ async function forwardToAdmins(env, msg) {
   const firstInSession = !prevAct || Date.now() - prevAct > 10 * 60000; // 第一条带表头+按钮，后面正常显示
   await put(env, scopedKey(env, 'lastact', uid), String(Date.now()));
   await put(env, scopedKey(env, 'blockcand', uid), { text: String(msg.text || msg.caption || '').slice(0, 100), tag, at: Date.now() }, 86400);
-  const name = `${msg.from.first_name || ''}${msg.from.username ? ` @${msg.from.username}` : ''} (${uid})`;
+  const name = `${cleanName(msg.from.first_name)}${msg.from.username ? ` @${msg.from.username}` : ''} (${uid})`;
   const header = `🤖 ${botNameForTag(env, tag)}\n👤 ${esc(name)}`;
   let delivered = false;
   for (const adminId of adminIds(env)) {
@@ -823,7 +841,8 @@ export async function handleUpdate(env, update) {
       if (sel === '1' || sel === '2') env = { ...env, BOT_TAG: sel };
     }
   }
-  const { raw, pm } = await loadConfig(env);
+  const { raw, pm, loadError } = await loadConfig(env);
+  if (loadError) return; // 配置读失败拒绝处理：默认屏蔽池为空，放行等于关过滤
 
   if (update.callback_query) {
     const cq = update.callback_query;
@@ -840,8 +859,14 @@ export async function handleUpdate(env, update) {
     if (!data.startsWith('adm:unban:') && !data.startsWith('adm:ban:') && !data.startsWith('adm:trust:') && !data.startsWith('adm:untrust:') && data !== 'adm:cancelinput') await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
     const chatId = cq.message?.chat?.id;
     const msgId = cq.message?.message_id;
+    // 点了别的按钮（返回/翻页/封禁等）就清掉悬着的设置输入，
+    // 免得管理员下一条回复访客的话被当设置吞掉甚至改错配置
+    if (data.startsWith('adm:') && !data.startsWith('adm:set:') && data !== 'adm:cancelinput') {
+      await del(env, `adm_input:${cq.from.id}`);
+    }
     if (data.startsWith('adm:ban:')) {
       const [, , banTag, banUid] = data.split(':');
+      if (!/^\d{1,15}$/.test(banUid || '')) return;
       const banEnv = env.BOT_TOKEN2 ? envForTag(env, banTag) : env;
       const { pm: banPm } = await loadConfig(banEnv);
       await ban(banEnv, { id: banUid }, '手动封禁', '', banPm.banNoticeText);
@@ -851,9 +876,10 @@ export async function handleUpdate(env, update) {
     }
     if (data.startsWith('adm:trust:')) {
       const [, , trustTag, trustUid] = data.split(':');
+      if (!/^\d{1,15}$/.test(trustUid || '')) return;
       const trustEnv = env.BOT_TOKEN2 ? envForTag(env, trustTag) : env;
-      await setTrusted(trustEnv, trustUid, true); // 永久信任，不被免验证覆盖
-      await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已设为永久信任', show_alert: true });
+      const wasBanned = await trustUser(trustEnv, trustUid); // 永久信任，不被免验证覆盖；还在黑名单先解封
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: wasBanned ? '✅ 已解封并设为永久信任' : '✅ 已设为永久信任', show_alert: true });
       return;
     }
     if (data === 'adm:bots') return showSelector(env, chatId, msgId, arrivalTag);
@@ -871,16 +897,21 @@ export async function handleUpdate(env, update) {
     }
     if (data === 'adm:home') return showPanel(env, pm, chatId, msgId);
     if (data.startsWith('adm:unban:')) {
-      await unbanUser(env, data.slice(10)); // 只解当前选中机器人，索引同步移除
+      const unbanParts = data.slice(10).split(':'); // 新格式带页码 adm:unban:<page>:<id>，旧按钮只有 id
+      const unbanId = unbanParts[unbanParts.length - 1];
+      const unbanPage = unbanParts.length > 1 ? Number(unbanParts[0]) || 0 : 0;
+      if (!/^\d{1,15}$/.test(unbanId)) return;
+      await unbanUser(env, unbanId); // 只解当前选中机器人，索引同步移除
       // 反馈必须看得见：show_alert 弹窗，且整个回调只 answer 这一次
       //（上面已跳过通用 answerCallbackQuery，否则第二次会被 Telegram 忽略）。
       await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已解封', show_alert: true });
-      return section(env, pm, chatId, msgId, 'banned');
+      return section(env, pm, chatId, msgId, 'banned', unbanPage);
     }
     if (data.startsWith('adm:block:')) {
       const rest = data.slice(10).split(':');
       let uid = rest[rest.length - 1];
       const btnTag = rest.length === 2 ? (rest[0] === '2' ? '2' : '1') : null;
+      if (!/^\d{1,15}$/.test(uid || '')) return;
       // 先按这条转发消息取候选文案（访客后发的消息不能覆盖），旧按钮再退回按人取
       let cand = msgId ? await getJSON(env, `blockcandmsg:${msgId}`) : null;
       if (cand && String(cand.uid) !== String(uid)) cand = null;
@@ -908,7 +939,7 @@ export async function handleUpdate(env, update) {
         if (!words.includes(cand.text)) { words.push(cand.text); cfgPm.blockedKeywords = words.join('、'); await saveConfig(cfgEnv, cfgRaw, cfgPm); }
       }
       await ban(env.BOT_TOKEN2 ? envForTag(env, tag) : env, { id: uid }, '疑似人机', cand?.text || '', cfgPm.banNoticeText);
-      await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ 已加入屏蔽池并封禁' });
+      await tg(env, 'sendMessage', { chat_id: chatId, text: cand?.text ? '✅ 已加入屏蔽池并封禁' : '✅ 已封禁（无文字，未加入屏蔽池）' });
       return;
     }
     if (data.startsWith('adm:mode:')) {
@@ -931,7 +962,7 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
     if (data.startsWith('adm:stats:')) return section(env, pm, chatId, msgId, 'stats', Number(data.slice(10)) || 0);
     if (data.startsWith('adm:trusted:')) return section(env, pm, chatId, msgId, 'trusted', Number(data.slice(12)) || 0);
-    if (data.startsWith('adm:untrust:')) { await setTrusted(env, data.slice(12), false); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已移除白名单', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted'); }
+    if (data.startsWith('adm:untrust:')) { const up = data.slice(12).split(':'); const untrustId = up[up.length - 1]; const untrustPage = up.length > 1 ? Number(up[0]) || 0 : 0; if (!/^\d{1,15}$/.test(untrustId)) return; await setTrusted(env, untrustId, false); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: '✅ 已移除白名单', show_alert: true }); return section(env, pm, chatId, msgId, 'trusted', untrustPage); }
     const sec = { 'adm:banned': 'banned', 'adm:stats': 'stats', 'adm:keywords': 'keywords', 'adm:verify': 'verify', 'adm:welcome': 'welcome', 'adm:autoreply': 'autoreply', 'adm:more': 'more', 'adm:trusted': 'trusted' }[data];
     if (sec) return section(env, pm, chatId, msgId, sec);
     return;
@@ -979,6 +1010,7 @@ export async function handleUpdate(env, update) {
     }
     const parsed = parseCommand(text);
     if (parsed && isOurCommand(env, arrivalTag, parsed) && parsed.cmd === 'start') {
+      await del(env, `adm_input:${uid}`); // 重新打开面板，旧设置输入作废
       // 清掉旧访客键盘（客户端会一直保留，直到收到 remove_keyboard）
       const kb = await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '⌨️', reply_markup: { remove_keyboard: true } });
       if (kb?.result?.message_id) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: kb.result.message_id });
@@ -988,6 +1020,10 @@ export async function handleUpdate(env, update) {
       if (prevStart) await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: Number(prevStart) });
       await put(env, `adm_start:${msg.chat.id}:${arrivalTag}`, String(msg.message_id)); // 本次 /start 留着，下次再删
       return env.BOT_TOKEN2 ? showSelector(env, msg.chat.id, undefined, arrivalTag) : showPanel(env, pm, msg.chat.id);
+    }
+    if (parsed && parsed.bot && !isOurCommand(env, arrivalTag, parsed)) {
+      await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `这是别的机器人的命令，未发送` });
+      return;
     }
     if (parsed && isOurCommand(env, arrivalTag, parsed)) {
       if (['ban', 'unban', 'trust', 'untrust'].includes(parsed.cmd)) {
@@ -1007,8 +1043,8 @@ export async function handleUpdate(env, update) {
           await unbanUser(cmdEnv, target.uid);
           await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已解封 ${target.uid}` });
         } else if (parsed.cmd === 'trust') {
-          await setTrusted(cmdEnv, target.uid, true);
-          await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ 已设为永久信任 ${target.uid}` });
+          const wasBanned = await trustUser(cmdEnv, target.uid);
+          await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: wasBanned ? `✅ 已解封并设为永久信任 ${target.uid}` : `✅ 已设为永久信任 ${target.uid}` });
         } else {
           await setTrusted(cmdEnv, target.uid, false);
           await del(env, scopedKey(cmdEnv, 'visitor', target.uid)); // 取消信任后重新观察
@@ -1047,6 +1083,23 @@ export async function handleUpdate(env, update) {
     } else if (msg.text) {
       // 跨机器人带 entities 保留格式
       sent = await tg(replyEnv, 'sendMessage', { chat_id: Number(target.uid), text: msg.text, ...(msg.entities ? { entities: msg.entities } : {}) });
+    } else if (msg.location) {
+      sent = await tg(replyEnv, 'sendLocation', { chat_id: Number(target.uid), latitude: msg.location.latitude, longitude: msg.location.longitude });
+    } else if (msg.venue) {
+      sent = await tg(replyEnv, 'sendVenue', { chat_id: Number(target.uid), latitude: msg.venue.location.latitude, longitude: msg.venue.location.longitude, title: msg.venue.title, address: msg.venue.address });
+    } else if (msg.contact) {
+      sent = await tg(replyEnv, 'sendContact', { chat_id: Number(target.uid), phone_number: msg.contact.phone_number, first_name: msg.contact.first_name, last_name: msg.contact.last_name });
+    } else if (msg.dice) {
+      sent = await tg(replyEnv, 'sendDice', { chat_id: Number(target.uid), emoji: msg.dice.emoji });
+    } else if (msg.poll) {
+      sent = await tg(replyEnv, 'sendPoll', {
+        chat_id: Number(target.uid), question: msg.poll.question,
+        options: (msg.poll.options || []).map((o) => ({ text: o.text })),
+        is_anonymous: msg.poll.is_anonymous !== false, type: msg.poll.type || 'regular',
+        allows_multiple_answers: !!msg.poll.allows_multiple_answers,
+        ...(Number.isInteger(msg.poll.correct_option_id) ? { correct_option_id: msg.poll.correct_option_id } : {}),
+        ...(msg.poll.explanation ? { explanation: msg.poll.explanation } : {}),
+      });
     } else {
       // 管理员在子一发的媒体要回给子二访客：下载后用子二上传
       sent = await relayMedia(envForTag(env, arrivalTag), replyEnv, msg, Number(target.uid));
@@ -1060,6 +1113,9 @@ export async function handleUpdate(env, update) {
   const trusted = (await get(env, scopedKey(env, 'trusted', uid))) === '1';
   const parsed = parseCommand(text);
   if (parsed && isOurCommand(env, arrivalTag, parsed) && parsed.cmd === 'start') {
+    // 昵称命中屏蔽词 /start 就封，别等验证后发消息才查（纯字母昵称不算）
+    const nameHit = matchBlocked(`${msg.from.first_name || ''} ${msg.from.last_name || ''} ${msg.from.username || ''}`, pm.blockedKeywords, { checkPure: false });
+    if (nameHit) { await ban(env, msg.from, '违禁词', '', pm.banNoticeText, nameHit); return; }
     // /start 频率限制 5 次/分钟，超限静默
     if (await rateLimited(env, scopedKey(env, 'startrate', uid), 5, 60000)) return;
     await put(env, scopedKey(env, 'startuser', uid), { name: msg.from.first_name || '', username: msg.from.username || '', at: Date.now() });
@@ -1074,7 +1130,11 @@ export async function handleUpdate(env, update) {
         if (welcomeDelSec > 0) await scheduleDelete(env, msg.chat.id, sent.result.message_id, welcomeDelSec);
       }
     }
-    if (!welcomeSent && pm.welcomeText) await expireSend(env, msg.chat.id, esc(pm.welcomeText), welcomeDelSec);
+    if (!welcomeSent && pm.welcomeText) {
+      // 走定时删除别 sleep：欢迎语等删完才发验证题会拖住访客（图片版一直是定时删）
+      const sent = await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: pm.welcomeText });
+      if (sent?.result?.message_id && welcomeDelSec > 0) await scheduleDelete(env, msg.chat.id, sent.result.message_id, welcomeDelSec);
+    }
     if (trusted || pm.verificationMode === 'off' || (await get(env, scopedKey(env, 'verified', uid)))) {
       await expireSend(env, msg.chat.id, '✅ 已验证，直接发消息即可。', 5);
       await scheduleDelete(env, msg.chat.id, msg.message_id, 5);
@@ -1104,14 +1164,8 @@ export async function handleUpdate(env, update) {
     return;
   }
 
-  if (!trusted && pm.verificationMode !== 'off' && !(await get(env, scopedKey(env, 'verified', uid)))) {
-    await startChallenge(env, pm, msg); // 验证前消息丢弃，已有挑战不重置不刷屏
-    return;
-  }
-  // 已验证访客频率限制 5 秒 3 条，超限丢弃
-  if (await rateLimited(env, scopedKey(env, 'msgrate', uid), 3, 5000)) return;
-
-  // 无观察期：访客带链接/转发/联系方式直接封禁（信任访客除外）
+  // 无观察期：访客带链接/转发/联系方式直接封禁（信任访客除外）。
+  // 放在验证门和限流前面：未验证先发链接探路、或连发 3 条干净话再塞链接，都不能绕过封禁。
   if (!trusted) {
     const risky = isForwarded(msg) ? '转发' : (msg.contact ? '联系方式' : matchLinkContact(auditText)); // 联系卡不论号码格式都算联系方式
     if (risky) {
@@ -1119,6 +1173,15 @@ export async function handleUpdate(env, update) {
       return;
     }
   }
+
+  if (!trusted && pm.verificationMode !== 'off' && !(await get(env, scopedKey(env, 'verified', uid)))) {
+    // 未验证刷消息限流：超限静默丢弃，别让刷屏把 KV 读放大
+    if (await rateLimited(env, scopedKey(env, 'chalrate', uid), 10, 60000)) return;
+    await startChallenge(env, pm, msg); // 验证前消息丢弃，已有挑战不重置不刷屏
+    return;
+  }
+  // 已验证访客频率限制 5 秒 3 条，超限丢弃
+  if (await rateLimited(env, scopedKey(env, 'msgrate', uid), 3, 5000)) return;
 
   if (!trusted) {
     // 动态免验证：只按访客消息间隔刷新（信任名单独立，不被覆盖）

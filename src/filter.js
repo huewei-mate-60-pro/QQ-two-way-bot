@@ -20,20 +20,38 @@ const TRAD = {
   '收': '收', '付': '付', '充': '充', '值': '值', '提': '提', '現': '现', '結': '结', '算': '算',
   '日': '日', '量': '量', '流': '流', '水': '水', '跑': '跑', '刷': '刷', '單': '单', '兼': '兼',
   '職': '职', '結算': '结算', '返': '返', '傭': '佣', '金': '金', '薪': '薪', '資薪': '资薪',
+  '黃': '黄', '賭': '赌', '場': '场', '約': '约', '圍': '围', '樓': '楼', '鳳': '凤', '賽': '赛',
+  '車': '车', '飛': '飞', '罌': '罂', '鴉': '鸦', '藥': '药', '壯': '壮', '陽': '阳', '偉': '伟',
+  '搖': '摇', '頭': '头', '視': '视', '樂': '乐', '慶': '庆', '廟': '庙', '會': '会', '員': '员',
+  '門': '门', '問': '问', '題': '题', '實': '实', '還': '还', '過': '过', '遠': '远', '達': '达',
+  '邊': '边', '邏': '逻', '輯': '辑', '訊': '讯', '傳': '传', '統': '统', '計': '计', '設': '设',
+  '備': '备', '產': '产', '雙': '双', '隻': '只', '條': '条', '觸': '触', '贏': '赢', '輸': '输',
+  '賠': '赔', '償': '偿', '債': '债', '儲': '储', '漲': '涨', '盤': '盘', '縱': '纵', '內': '内',
+  '說': '说', '語': '语', '讀': '读', '寫': '写', '聽': '听', '見': '见', '觀': '观',
+  '愛': '爱', '討': '讨', '厭': '厌', '難': '难', '簡': '简', '複': '复', '雜': '杂', '決': '决',
+  '認': '认', '記': '记', '應': '应', '該': '该', '夠': '够', '係': '系', '導': '导', '覽': '览',
+  '尋': '寻', '幫': '帮', '處': '处', '辦': '办', '規': '规', '則': '则', '協': '协', '議': '议',
+  '隱': '隐', '權': '权', '義': '义', '責': '责', '風': '风', '險': '险', '護': '护', '檢': '检',
+  '測': '测', '試': '试', '審': '审', '絕': '绝', '訪': '访', '詞': '词', '敗': '败', '數': '数',
+  '刪': '删', '復': '复', '覽覽': '览',
 };
+
+// 西里尔/希腊同形字折成拉丁字母（guаnggаo 里的 а 是西里尔字母，也要命中拼音）
+const HOMOGLYPH = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'һ': 'h', 'к': 'k', 'м': 'm', 'н': 'h', 'т': 't', 'в': 'b', 'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X', 'α': 'a', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'χ': 'x', 'υ': 'y', 'ν': 'v', 'κ': 'k' };
 
 export function normalizeText(text) {
   let s = String(text || '').normalize('NFKC'); // 全角折叠
-  s = s.replace(/[​-‍﻿⁠]/g, ''); // 零宽
-  s = [...s].map((c) => TRAD[c] || c).join('');
+  s = s.replace(/[​-‍﻿⁠\uFE00-\uFE0F]/g, ''); // 零宽/变体选择符
+  s = s.replace(/[\u{E0100}-\u{E01EF}]/gu, '');
+  s = [...s].map((c) => TRAD[c] || HOMOGLYPH[c] || c).join('');
   return s;
 }
 
 function squash(text) {
-  // 去标点/空白/emoji，emoji 夹字（购💰买）也能命中
-  return normalizeText(text).toLowerCase()
-    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
-    .replace(/[\s\-_·.。!！?？,，;；:：'"“”‘’()（）[\]{}<>《》/\\|@#$%^&*+=~`]/g, '');
+  // 只留字母/数字：标点、空白、emoji、符号夹字（购💰买、广©告）也能命中；
+  // NFD 去声调组合标记，guǎnggào 也能命中拼音 guanggao
+  return normalizeText(text).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 // 拼音匹配：屏蔽词转拼音后也在清洗文本里找（guanggao 命中 广告）
@@ -46,22 +64,31 @@ function toPinyin(w) {
 // 链接 / 联系方式：返回命中的类型，没命中 null。
 // @用户名和 t.me 类在 matchBlocked 里直接封禁；这里的其余类型供新访客扣留。
 export function matchLinkContact(text) {
-  // 去掉点号两边空格/中文句号/中点：t . me、example 。 com、t·me 也算链接
-  const raw = normalizeText(text).replace(/[。·・•‧]/g, '.').replace(/\s*\.\s*/g, '.');
+  // 去掉点号两边空格/中文句号/中点：t . me、example 。 com、t·me 也算链接；
+  // t[.]me、example(.)com 括号点、example,com 逗号点、name @ gmail . com 空格邮箱同样算
+  const raw = normalizeText(text)
+    .replace(/[\[(\{<]\s*[.。·・•‧։۔]\s*[\])\}>]/g, '.')
+    .replace(/[。·・•‧։۔]/g, '.')
+    .replace(/([a-z0-9])[,，](?=(?:com|net|org|me|cc|io|xyz|top|vip|info|site|online|live|app|link|click|bet|co|us|uk|cn|tw|hk)\b)/gi, '$1.')
+    .replace(/\s*\.\s*/g, '.')
+    .replace(/\s*@\s*/g, '@');
   if (!raw.trim()) return null;
-  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(raw) || /(?:tg|telegram):\/\//i.test(raw)) return '群组链接';
-  if (/wa\.me\//i.test(raw)) return 'WhatsApp链接';
+  if (/\b(?:t\.me|telegram\.me|telegram\.dog)(?![a-z0-9])/i.test(raw) || /(?:tg|telegram):\/\//i.test(raw)) return '群组链接';
+  if (/\bwa\.me(?![a-z0-9])/i.test(raw)) return 'WhatsApp链接';
   if (/\b(?:https?:\/\/|www\.)[^\s]+/i.test(raw)) return '链接'; // 带协议/www 的域名不论后缀都算链接
   if (/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s]+/i.test(raw) || /\b(?:mailto|tel):[^\s]+/i.test(raw)) return '链接'; // tg://resolve 等任意协议链接
   if (/\b[^\s@]+@[^\s@]+\.[a-z]{2,}\b/i.test(raw)) return '邮箱';
   if (/\b(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd|cutt\.ly|rebrand\.ly|shorturl\.at|s\.id|rb\.gy)\//i.test(raw)) return '短链';
   if (/\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|xyz|top|vip|cc|me|info|site|online|club|shop|store|live|pro|app|link|click|icu|buzz|work|fun|one|today|world|life|space|website|tech|ai|gg|tv|pw|su|ru|cn|co|us|uk|de|fr|jp|kr|tw|hk|sg|my|id|vn|th|ph|in|br|mx|es|it|nl|pl|tr|ae|sa|eg|pk|bd|mm|kh|ua|bet|casino|poker|xxx|adult|sex|porn|cam|chat|group|social|dating|love|fans|money|finance|crypto|market|sale|win|game|games|play|cloud|dev)\b(?:\/\S*)?/i.test(raw)) return '链接';
+  if (/\b[a-z0-9][a-z0-9-]*\.[a-z]{2,}\/\S+/i.test(raw)) return '链接'; // 带路径的域名不论后缀都算链接
   if (/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/.test(raw)) return '裸IP';
+  if (/\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(raw) || /\b0x[a-fA-F0-9]{40}\b/.test(raw) || /\bbc1[a-z0-9]{25,}\b/i.test(raw)) return '钱包地址';
   const digits = raw.replace(/[\s\-()._/]/g, '');
   if (/(?:\+?86)?1[3-9]\d{9}\b/.test(digits)) return '电话';
   if (/\+\d[\d\s\-().]{6,}\d/.test(raw)) return '电话'; // 外国号码联系卡（+国家码）
-  if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
-  if (/(qq|QQ号)\s*[:：]?\s*(?:\d[\s\-]?){5,12}/i.test(raw)) return 'QQ号';
+  if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z0-9][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
+  if (/加\s*v\s*(?:[:：]\s*|\s+)[a-zA-Z0-9][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
+  if (/(?:qq\s*(?:号|群)?|扣扣|企鹅号)\s*[:：]?\s*(?:\d[\s\-.]?){5,12}/i.test(raw)) return 'QQ号';
   return null;
 }
 
@@ -107,9 +134,9 @@ export function matchAd(text) {
 export function matchBlocked(text, blockedKeywords, opts = {}) {
   const raw = normalizeText(String(text || '')).trim();
   if (!raw) return null;
-  if (/@(?:\s*[A-Za-z0-9_]){3,}/.test(raw)) return '@用户名'; // @ u s e r 逐字空格也算
-  const compact = raw.replace(/[。·・•‧]/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
-  if (/(t\.me|telegram\.me|telegram\.dog)\//i.test(compact) || /(?:tg|telegram):\s*\/\//i.test(raw)) return '群组链接';
+  if (/@(?:[\s.\-]*[A-Za-z0-9_]){3,}/.test(raw)) return '@用户名'; // @ u s e r、@ab.cd 逐字/点分隔也算
+  const compact = raw.replace(/[\[(\{<]\s*[.。·・•‧։۔]\s*[\])\}>]/g, '.').replace(/[。·・•‧։۔]/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
+  if (/\b(?:t\.me|telegram\.me|telegram\.dog)(?![a-z0-9])/i.test(compact) || /(?:tg|telegram):\s*\/\//i.test(raw)) return '群组链接';
   const ad = matchAd(raw);
   if (ad) return ad;
   const flat = squash(raw);
@@ -143,6 +170,10 @@ export function messageText(msg) {
     msg.game?.title, msg.game?.description, msg.game?.text,
     msg.invoice?.title, msg.invoice?.description,
     msg.web_app_data?.data, msg.giveaway?.prize_description, msg.giveaway_winners?.prize_description,
+    msg.gift?.text, msg.unique_gift?.name, msg.pinned_message?.text, msg.pinned_message?.caption,
+    msg.external_reply?.chat?.title,
+    msg.via_bot?.username ? `@${msg.via_bot.username}` : '', // 内联机器人发出的消息按 @用户名算
+    msg.sender_chat?.username ? `@${msg.sender_chat.username}` : '',
     msg.document?.file_name, msg.video?.file_name, msg.audio?.file_name, msg.audio?.title, msg.audio?.performer,
     msg.sticker?.set_name, msg.sticker?.emoji, msg.animation?.file_name, msg.voice?.file_name];
   if (msg.from) parts.push(msg.from.first_name, msg.from.last_name, msg.from.username);
@@ -161,7 +192,9 @@ export function messageText(msg) {
     if (e.user?.first_name) parts.push(e.user.first_name);
   }
   const rows = msg.reply_markup?.inline_keyboard || [];
-  for (const row of rows) for (const b of row || []) parts.push(b.text, b.url);
+  for (const row of rows) for (const b of row || []) parts.push(b.text, b.url, b.web_app?.url, b.login_url?.url);
+  const kbRows = msg.reply_markup?.keyboard || [];
+  for (const row of kbRows) for (const b of row || []) parts.push(typeof b === 'string' ? b : b?.text);
   return parts.filter(Boolean).join(' ');
 }
 
