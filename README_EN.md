@@ -1,4 +1,6 @@
-# QQ Two-Way Bot
+# QQ-Bot Two-Way Bot
+
+Author: huewei-mate-60-pro
 
 [中文](README.md) | English
 

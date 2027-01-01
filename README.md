@@ -1,4 +1,6 @@
-# QQ 双向机器人
+# QQ-Bot 双向机器人
+
+作者：huewei-mate-60-pro
 
 中文 | [English](README_EN.md)
 
