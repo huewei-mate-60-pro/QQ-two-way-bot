@@ -10,6 +10,12 @@ jobs:
     if: github.repository != 'huewei-mate-60-pro/QQ-two-way-bot'
     runs-on: ubuntu-latest
     steps:
+      - name: Check star
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"
+          if ! gh api repos/huewei-mate-60-pro/QQ-two-way-bot/stargazers --jq '.[].login' | grep -ix "$owner"; then echo "Star upstream first"; exit 1; fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
