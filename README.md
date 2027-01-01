@@ -1,6 +1,6 @@
 # QQ-Bot 双向机器人
 
-作者：QQDAD
+作者：QQDaD
 
 中文 | [English](README_EN.md)
 
@@ -44,4 +44,4 @@ npx wrangler deploy
 
 ## 许可证
 
-[MIT](LICENSE) © QQDAD，使用请保留署名。
+[MIT](LICENSE) © QQDaD，使用请保留署名。

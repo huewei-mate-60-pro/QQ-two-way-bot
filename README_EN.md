@@ -1,6 +1,6 @@
 # QQ-Bot Two-Way Bot
 
-Author: QQDAD
+Author: QQDaD
 
 [中文](README.md) | English
 
@@ -44,4 +44,4 @@ Quiz verification, a 3-minute sliding verification-free window, a 3-minute verif
 
 ## License
 
-[MIT](LICENSE) © QQDAD. Please keep the attribution.
+[MIT](LICENSE) © QQDaD. Please keep the attribution.

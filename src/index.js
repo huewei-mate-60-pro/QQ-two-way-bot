@@ -17,7 +17,7 @@ export default {
       return new Response(got.value, { headers: { 'Content-Type': (got.metadata?.ct && got.metadata.ct !== 'application/octet-stream') ? got.metadata.ct : 'image/jpeg', 'Cache-Control': 'public, max-age=86400', 'Content-Length': String(got.value.byteLength) } });
     }
     if (url.pathname === '/health') {
-      return Response.json({ ok: true, service: 'QQ-Bot', author: 'QQDAD', hasToken: !!env.BOT_TOKEN, hasKv: !!env.TOPIC_MAP, hasD1: !!env.DB });
+      return Response.json({ ok: true, service: 'QQ-Bot', author: 'QQDaD', hasToken: !!env.BOT_TOKEN, hasKv: !!env.TOPIC_MAP, hasD1: !!env.DB });
     }
     if (url.pathname === '/setup' || url.pathname === '/setup2') {
       // /setup 和 /setup2 都要 secret 鉴权
