@@ -43,6 +43,10 @@ npx wrangler deploy
 
 For dual-bot mode, also set `BOT_TOKEN2` and `BOT_USERNAME2`, then open `/setup2?secret=...`.
 
+## Auto sync and daily check
+
+Fork this repo and Star it to auto-sync upstream updates daily; without a Star, no auto-sync. Daily check runs automatically and opens an issue in your repo on failure.
+
 ## Default configuration
 
 Quiz verification, a 3-minute sliding verification-free window, a 3-minute verification timeout ban, and auto-reply on. Welcome text, blocked words, welcome image and bot description are empty by default — fill them in from the panel. All settings live in Cloudflare KV, not in this repository, which contains no personal data.
