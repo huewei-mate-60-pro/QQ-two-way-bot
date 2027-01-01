@@ -10,5 +10,10 @@ BOT_USERNAME = ""
 binding = "TOPIC_MAP"
 id = ""
 
+[[d1_databases]]
+binding = "DB"
+database_name = "qq-bot"
+database_id = ""
+
 [triggers]
 crons = ["* * * * *"]

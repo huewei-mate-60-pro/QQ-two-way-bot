@@ -23,7 +23,12 @@ git clone https://github.com/huewei-mate-60-pro/QQ-two-way-bot.git
 cd QQ-two-way-bot
 ```
 
-1. Create a KV namespace in Cloudflare and put its ID in `wrangler.toml`
+1. Create the default KV and D1, put their IDs in `wrangler.toml`:
+
+```bash
+npx wrangler kv namespace create QQ-Bot-TOPIC_MAP
+npx wrangler d1 create qq-bot
+```
 2. Fill in `ADMIN_IDS` (your Telegram numeric ID) and `BOT_USERNAME` in `wrangler.toml`
 3. Set secrets and deploy:
 
