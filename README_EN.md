@@ -1,6 +1,6 @@
 # QQ-Bot Two-Way Bot
 
-Author: huewei-mate-60-pro
+Author: QQDAD
 
 [中文](README.md) | English
 
@@ -44,4 +44,4 @@ Quiz verification, a 3-minute sliding verification-free window, a 3-minute verif
 
 ## License
 
-[MIT](LICENSE) © huewei-mate-60-pro. Please keep the attribution.
+[MIT](LICENSE) © QQDAD. Please keep the attribution.

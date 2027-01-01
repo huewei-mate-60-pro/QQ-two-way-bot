@@ -1,6 +1,6 @@
 # QQ-Bot 双向机器人
 
-作者：huewei-mate-60-pro
+作者：QQDAD
 
 中文 | [English](README_EN.md)
 
@@ -44,4 +44,4 @@ npx wrangler deploy
 
 ## 许可证
 
-[MIT](LICENSE) © huewei-mate-60-pro，使用请保留署名。
+[MIT](LICENSE) © QQDAD，使用请保留署名。
