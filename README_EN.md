@@ -45,7 +45,7 @@ For dual-bot mode, also set `BOT_TOKEN2` and `BOT_USERNAME2`, then open `/setup2
 
 ## Auto sync and daily check
 
-Fork this repo and Star it to auto-sync upstream updates daily; without a Star, no auto-sync. Daily check runs automatically and opens an issue in your repo on failure.
+Fork this repo and Star it to auto-sync upstream updates daily; without a Star, no auto-sync. Daily check runs automatically.
 
 ## Default configuration
 
