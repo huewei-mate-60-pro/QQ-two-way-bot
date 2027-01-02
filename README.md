@@ -45,7 +45,7 @@ npx wrangler deploy
 
 ## 自动同步与自检
 
-Fork 本仓库并点 Star 后，每天自动同步上游更新；没点 Star 不自动同步。每天自动自检。
+Fork 后先到你自己仓库的 Actions 页启用工作流（GitHub 默认关掉 Fork 的定时任务），并给上游仓库点 Star，每天才会自动同步更新和自检；没点 Star 不自动同步。
 
 ## 默认配置
 

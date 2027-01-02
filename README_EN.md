@@ -45,7 +45,7 @@ For dual-bot mode, also set `BOT_TOKEN2` and `BOT_USERNAME2`, then open `/setup2
 
 ## Auto sync and daily check
 
-Fork this repo and Star it to auto-sync upstream updates daily; without a Star, no auto-sync. Daily check runs automatically.
+After forking, enable workflows in your fork's Actions tab first (GitHub disables scheduled workflows in forks by default) and Star the upstream repo; then daily auto-sync and daily check will run. Without a Star, no auto-sync.
 
 ## Default configuration
 
