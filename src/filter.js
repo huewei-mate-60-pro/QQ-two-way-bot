@@ -43,6 +43,7 @@ export function normalizeText(text) {
   let s = String(text || '').normalize('NFKC'); // 全角折叠
   s = s.replace(/[​-‍﻿⁠\uFE00-\uFE0F]/g, ''); // 零宽/变体选择符
   s = s.replace(/[\u{E0100}-\u{E01EF}]/gu, '');
+  s = s.normalize('NFD').replace(/\p{M}/gu, ''); // 去声调/重音/键帽组合符：t.mé、1️⃣ 也认
   s = [...s].map((c) => TRAD[c] || HOMOGLYPH[c] || c).join('');
   return s;
 }
@@ -56,10 +57,35 @@ function squash(text) {
 
 // 拼音匹配：屏蔽词转拼音后也在清洗文本里找（guanggao 命中 广告）
 const PINYIN = {租:'zu',赁:'lin',群:'qun',发:'fa',广:'guang',告:'gao',自:'zi',动:'dong',核:'he',心:'xin',业:'ye',务:'wu',能:'neng',量:'liang',流:'liu',竞:'jing',争:'zheng',全:'quan',手:'shou',批:'pi',免:'mian',费:'fei',转:'zhuan',账:'zhang',引:'yin',频:'pin',道:'dao',省:'sheng',效:'xiao',同:'tong',行:'hang',国:'guo',凤:'feng',楼:'lou',老:'lao',师:'shi',更:'geng',新:'xin',每:'mei',天:'tian',组:'zu',小:'xiao',程:'cheng',序:'xu',打:'da',扰:'rao',大:'da',额:'e',千:'qian',万:'wan',奖:'jiang',池:'chi',无:'wu',忧:'you',钱:'qian',私:'si',聊:'liao',球:'qiu',批:'pi',买:'mai',号:'hao',低:'di',价:'jia',营:'ying',销:'xiao',会:'hui',员:'yuan',活:'huo',看:'kan',片:'pian',机:'ji',场:'chang',稳:'wen',定:'ding',速:'su',收:'shou',藏:'cang',一:'yi',下:'xia',板:'ban',资:'zi',源:'yuan',极:'ji',搜:'sou',管:'guan',拉:'la',技:'ji',术:'shu',蚂:'ma',蚁:'yi',先:'xian',到:'dao',得:'de',最:'zui',运:'yun',代:'dai',付:'fu',时:'shi',高:'gao'};
+// 黄赌毒强词的拼音（混写匹配用：色qing、赌bo、du博）
+Object.assign(PINYIN, {色:'se',情:'qing',黄:'huang',片:'pian',成:'cheng',人:'ren',视:'shi',直:'zhi',播:'bo',裸:'luo',聊:'liao',约:'yue',炮:'pao',嫖:'piao',娼:'chang',卖:'mai',淫:'yin',援:'yuan',交:'jiao',夜:'ye',同:'tong',城:'cheng',上:'shang',门:'men',服:'fu',特:'te',殊:'shu',嫩:'nen',模:'mo',外:'wai',围:'wei',包:'bao',赌:'du',博:'bo',球:'qiu',马:'ma',百:'bai',家:'jia',乐:'le',老:'lao',虎:'hu',轮:'lun',盘:'pan',扑:'pu',克:'ke',王:'wang',德:'de',州:'zhou',棋:'qi',牌:'pai',彩:'cai',票:'piao',时:'shi',六:'liu',合:'he',快:'kuai',三:'san',北:'bei',京:'jing',赛:'sai',车:'che',幸:'xing',运:'yun',飞:'fei',艇:'ting',毒:'du',品:'pin',冰:'bing',海:'hai',洛:'luo',因:'yin',大:'da',麻:'ma',摇:'yao',头:'tou',丸:'wan',粉:'fen',罂:'ying',粟:'su',鸦:'ya',药:'yao',春:'chun',壮:'zhuang',阳:'yang',伟:'wei',哥:'ge',收:'shou',日:'ri',量:'liang',跑:'pao',刷:'shua',单:'dan',兼:'jian',职:'zhi',结:'jie',稳:'wen',躺:'tang',洗:'xi',钱:'qian',分:'fen',四:'si',方:'fang',支:'zhi',通:'tong',道:'dao',桑:'sang',拿:'na',浴:'yu',中:'zhong',莞:'guan',式:'shi',出:'chu',台:'tai',楼:'lou',凤:'feng',台:'tai',古:'gu',卡:'ka',芬:'fen',太:'tai',尼:'ni',迷:'mi',赚:'zhuan',洗:'xi'});
 function toPinyin(w) {
   let out = '';
   for (const c of w) { if (PINYIN[c]) out += PINYIN[c]; else if (/[a-z0-9]/.test(c)) out += c; else return null; }
-  return out.length >= 4 ? out : null;
+  // 全拼音子串至少 5 字母：mayi/sudu 这类 4 字母会误伤英文（may i / damage 里的 dama），
+  // 混写形（蚂yi、速du）仍由下面的混写正则抓。
+  return out.length >= 5 ? out : null;
+}
+// leet 折叠副本：s3qing、gu4nggao、d4m4 也算拼音形
+function leetFold(flat) {
+  return flat.replace(/[013457]/g, (d) => ({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' })[d]);
+}
+// 夹字/混写正则：每个字可写汉字或拼音（广gao、guang告、色qing），字间可夹少量字母数字。
+// 末尾拼音形后不跟拉丁字母，免得「大market」被当成大麻、may i ask 被当成蚂蚁。
+const reCache = new Map();
+function mixedRegex(w) {
+  if (reCache.has(w)) return reCache.get(w);
+  const escRe = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const chars = [...w];
+  const parts = chars.map((c, i) => {
+    if (!PINYIN[c]) return escRe(c);
+    // 尾字拼音形后不跟拉丁字母（大market 不是大麻）；汉字形不受限（广x告abc 仍命中）
+    return i === chars.length - 1 ? `(?:${escRe(c)}|${PINYIN[c]}(?![a-z]))` : `(?:${escRe(c)}|${PINYIN[c]})`;
+  });
+  const re = new RegExp(parts.join('[a-z0-9]{0,6}'));
+  if (reCache.size > 1000) reCache.clear();
+  reCache.set(w, re);
+  return re;
 }
 // 链接 / 联系方式：返回命中的类型，没命中 null。
 // @用户名和 t.me 类在 matchBlocked 里直接封禁；这里的其余类型供新访客扣留。
@@ -67,7 +93,9 @@ export function matchLinkContact(text) {
   // 去掉点号两边空格/中文句号/中点：t . me、example 。 com、t·me 也算链接；
   // t[.]me、example(.)com 括号点、example,com 逗号点、name @ gmail . com 空格邮箱同样算
   const raw = normalizeText(text)
-    .replace(/[\[(\{<]\s*[.。·・•‧։۔]\s*[\])\}>]/g, '.')
+    .replace(/[\[(\{<]\s*(?:\.|。|·|・|•|‧|։|۔|dot|点)\s*[\])\}>]/gi, '.')
+    .replace(/[\[(\{<]\s*(?:at|艾特)\s*[\])\}>]/gi, '@')
+    .replace(/([a-z0-9])\s*点\s*(?=[a-z]{2,})/gi, '$1.') // t点me、example点com
     .replace(/[。·・•‧։۔]/g, '.')
     .replace(/([a-z0-9])[,，](?=(?:com|net|org|me|cc|io|xyz|top|vip|info|site|online|live|app|link|click|bet|co|us|uk|cn|tw|hk)\b)/gi, '$1.')
     .replace(/\s*\.\s*/g, '.')
@@ -83,18 +111,21 @@ export function matchLinkContact(text) {
   if (/\b[a-z0-9][a-z0-9-]*\.[a-z]{2,}\/\S+/i.test(raw)) return '链接'; // 带路径的域名不论后缀都算链接
   if (/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/.test(raw)) return '裸IP';
   if (/\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(raw) || /\b0x[a-fA-F0-9]{40}\b/.test(raw) || /\bbc1[a-z0-9]{25,}\b/i.test(raw)) return '钱包地址';
-  const digits = raw.replace(/[\s\-()._/]/g, '');
+  // 中文数字写的联系方式：一三八零零一三八零零零、扣扣一二三四五六
+  const cn = raw.replace(/[一二三四五六七八九零〇幺两]/g,
+    (c) => ({ 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9', 零: '0', 〇: '0', 幺: '1', 两: '2' })[c]);
+  const digits = cn.replace(/[\s\-()._/]/g, '');
   if (/(?:\+?86)?1[3-9]\d{9}\b/.test(digits)) return '电话';
   if (/\+\d[\d\s\-().]{6,}\d/.test(raw)) return '电话'; // 外国号码联系卡（+国家码）
-  if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z0-9][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
-  if (/加\s*v\s*(?:[:：]\s*|\s+)[a-zA-Z0-9][-_a-zA-Z0-9]{5,19}/i.test(raw)) return '微信号';
-  if (/(?:qq\s*(?:号|群)?|扣扣|企鹅号)\s*[:：]?\s*(?:\d[\s\-.]?){5,12}/i.test(raw)) return 'QQ号';
+  if (/(微信|vx|v信|wx|wechat)\s*[:：]?\s*[a-zA-Z0-9][-_a-zA-Z0-9]{5,19}/i.test(cn)) return '微信号';
+  if (/加\s*v\s*(?:[:：]\s*|\s+)[a-zA-Z0-9][-_a-zA-Z0-9]{5,19}/i.test(cn)) return '微信号';
+  if (/(?:qq\s*(?:号|群)?|扣扣|企鹅号)\s*[:：]?\s*(?:\d[\s\-.]?){5,12}/i.test(cn)) return 'QQ号';
   return null;
 }
 
 // 广告检测：多族证据组合命中，避免误伤正常聊天。
 // 强短语单独命中；其余需至少两族同时出现。
-const AD_STRONG = ['色情','黄片','成人视频','成人直播','裸聊','约炮','嫖娼','卖淫','援交','一夜情','同城约','上门服务','特殊服务','嫩模','外围','包夜','出台','楼凤','莞式','桑拿','洗浴中心','赌博','赌球','赌马','百家乐','老虎机','轮盘','扑克王','德州扑克','棋牌','彩票','时时彩','六合彩','快三','北京赛车','幸运飞艇','毒品','冰毒','海洛因','大麻','摇头丸','K粉','麻古','罂粟','鸦片','可卡因','芬太尼','迷药','春药','壮阳药','伟哥','代收代付', '代付代收', '日量', '跑量', '刷单', '兼职日结', '日结兼职', '稳赚', '躺赚', '博彩', '赌场', '洗钱', '跑分', '四方支付', '支付通道','seqing','huangpian','luoliao','yuepao','dubo','baijiale','bingdu','hailuoyin','dama','yaotouwan'];
+const AD_STRONG = ['色情','黄片','成人视频','成人直播','裸聊','约炮','嫖娼','卖淫','援交','一夜情','同城约','上门服务','特殊服务','嫩模','外围','包夜','出台','楼凤','莞式','桑拿','洗浴中心','赌博','赌球','赌马','百家乐','老虎机','轮盘','扑克王','德州扑克','棋牌','彩票','时时彩','六合彩','快三','北京赛车','幸运飞艇','毒品','冰毒','海洛因','大麻','摇头丸','K粉','麻古','罂粟','鸦片','可卡因','芬太尼','迷药','春药','壮阳药','伟哥','代收代付', '代付代收', '日量', '跑量', '刷单', '兼职日结', '日结兼职', '稳赚', '躺赚', '博彩', '赌场', '洗钱', '跑分', '四方支付', '支付通道','seqing','huangpian','luoliao','yuepao','baijiale','bingdu','hailuoyin','yaotouwan']; // dubo/dama 太短会误伤英文（DuBois/damage），混写形由混写正则抓
 const AD_FAMILIES = [
   ['代收', '代付', '代充', '收付', '出款', '入款', '承兑'],
   ['客户的选择', '客户选择', '万客户', '客户', '选择我们', '行业标杆', '核心竞争力'],
@@ -106,13 +137,15 @@ const AD_FAMILIES = [
 export function matchAd(text) {
   const flat = squash(text);
   if (!flat) return null;
+  const flatLeet = leetFold(flat);
   for (const w of AD_STRONG) {
     const sw = squash(w);
-    if (flat.includes(sw)) return w;
-    // 中文强词夹字母/数字（色a情、赌1博）也算；英文强词不夹字匹配，免得跨词误伤
+    if (flat.includes(sw) || flatLeet.includes(sw)) return w;
+    // 中文强词夹字母/数字（色a情、赌1博）、混写拼音（色qing、赌bo、s3qing）也算；
+    // 英文强词不夹字匹配，免得跨词误伤
     if (/[\u4e00-\u9fff]/.test(sw) && sw.length >= 2) {
-      const re = new RegExp([...sw].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[a-z0-9]{0,6}'));
-      if (re.test(flat)) return w;
+      const re = mixedRegex(sw);
+      if (re.test(flat) || re.test(flatLeet)) return w;
     }
   }
   let hits = 0;
@@ -135,21 +168,25 @@ export function matchBlocked(text, blockedKeywords, opts = {}) {
   const raw = normalizeText(String(text || '')).trim();
   if (!raw) return null;
   if (/@(?:[\s.\-]*[A-Za-z0-9_]){3,}/.test(raw)) return '@用户名'; // @ u s e r、@ab.cd 逐字/点分隔也算
-  const compact = raw.replace(/[\[(\{<]\s*[.。·・•‧։۔]\s*[\])\}>]/g, '.').replace(/[。·・•‧։۔]/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
+  const compact = raw.replace(/[\[(\{<]\s*(?:\.|。|·|・|•|‧|։|۔|dot|点)\s*[\])\}>]/gi, '.')
+    .replace(/([a-z0-9])\s*点\s*(?=[a-z]{2,})/gi, '$1.')
+    .replace(/[。·・•‧։۔]/g, '.').replace(/\s*\.\s*/g, '.').replace(/\s*\/\s*/g, '/');
   if (/\b(?:t\.me|telegram\.me|telegram\.dog)(?![a-z0-9])/i.test(compact) || /(?:tg|telegram):\s*\/\//i.test(raw)) return '群组链接';
   const ad = matchAd(raw);
   if (ad) return ad;
   const flat = squash(raw);
+  const flatLeet = leetFold(flat);
   for (const word of parseKeywords(blockedKeywords)) {
     const w = squash(word);
     if (!w) continue;
     if (flat.includes(w)) return word;
     const py = toPinyin(w);
-    if (py && flat.includes(py)) return word;
-    // 夹字识别：屏蔽词每个字之间可夹最多 6 个字母/数字（拼音拆字）；不夹汉字，免误伤正常句子
+    if (py && (flat.includes(py) || flatLeet.includes(py))) return word;
+    // 夹字/混写识别：字间可夹最多 6 个字母/数字，每字可写汉字或拼音
+    // （广x告、广gao、guang告、gu4nggao）；不夹汉字，免误伤正常句子
     if (w.length >= 2) {
-      const re = new RegExp([...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[a-z0-9]{0,6}'));
-      if (re.test(flat)) return word;
+      const re = mixedRegex(w);
+      if (re.test(flat) || re.test(flatLeet)) return word;
     }
   }
   // 纯字母/单数字只判正文本身：审核文本含昵称时关掉，免得无正文消息被纯字母昵称误封

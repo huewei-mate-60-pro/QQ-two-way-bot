@@ -702,4 +702,83 @@ const challenges = (calls) => sendsTo(calls, VISITOR).filter((c) => /请完成�
 }
 
 
+{
+  // audit0102 过滤：点号混淆/中文数字联系方式/混写拼音/leet，不误伤英文
+  assert.equal(matchBlocked('t点me/abc', ''), '群组链接', 'dian t.me');
+  assert.equal(matchLinkContact('example点com'), '链接', 'dian domain');
+  assert.equal(matchLinkContact('example (dot) com'), '链接', 'paren dot word');
+  assert.equal(matchLinkContact('name(at)gmail(dot)com'), '邮箱', 'paren at/dot email');
+  assert.equal(matchLinkContact('一三八零零一三八零零零'), '电话', 'chinese numeral phone');
+  assert.equal(matchLinkContact('扣扣一二三四五六七'), 'QQ号', 'chinese numeral qq');
+  assert.equal(matchBlocked('广gao来了', '广告'), '广告', 'mixed char+pinyin');
+  assert.equal(matchBlocked('guang告来了', '广告'), '广告', 'mixed pinyin+char');
+  assert.equal(matchBlocked('色qing直播', ''), '色情', 'ad mixed pinyin');
+  assert.equal(matchBlocked('赌bo网站', ''), '赌博', 'ad mixed pinyin 2');
+  assert.equal(matchBlocked('s3qing', ''), '色情', 'leet pinyin');
+  assert.equal(matchBlocked('gu4nggao', '广告'), '广告', 'leet blocked pinyin');
+  assert.equal(matchBlocked('the damage is bad', '广告'), null, 'damage not dama');
+  assert.equal(matchBlocked('may i ask you', '蚂蚁'), null, 'may i not mayi');
+  assert.equal(matchBlocked('大market不错', ''), null, 'code-switch not dama');
+  assert.equal(matchBlocked('下午3点meet你', ''), null, 'time dian ok');
+  console.log('audit0102 filter ok');
+}
+{
+  // audit0102 设置输入绑聊天：在别的聊天打字不被当设置吞，pending 保留
+  const { env, calls, store } = makeEnv();
+  store.set(`adm_input:${ADMIN}`, JSON.stringify({ action: 'welcome', panelMsgId: 901, chatId: 424242, arrivalTag: '1' }));
+  store.set('dm:last', JSON.stringify({ uid: String(VISITOR), tag: '1' }));
+  store.set(`lastact:${VISITOR}`, String(Date.now()));
+  await handleUpdate(env, msg(ADMIN, '你好呀', 251));
+  assert.ok(store.has(`adm_input:${ADMIN}`), 'pending kept for its own chat');
+  assert.ok(calls.some((c) => c.method === 'copyMessage' && c.body.chat_id === VISITOR), 'other-chat typing replies visitor');
+  assert.notEqual(JSON.parse(store.get('config:panel')).pmBot.welcomeText, '你好呀', 'setting not overwritten');
+  console.log('audit0102 pending chat ok');
+}
+{
+  // audit0102 加入屏蔽池：候选含逗号不拆词
+  const { env, store } = makeEnv();
+  store.set('blockcandmsg:777', JSON.stringify({ text: '你好，世界', tag: '1', uid: String(VISITOR), at: Date.now() }));
+  await handleUpdate(env, { callback_query: { id: 'cb1', from: { id: ADMIN }, message: { message_id: 777, chat: { id: ADMIN, type: 'private' } }, data: `adm:block:1:${VISITOR}` } });
+  const words = JSON.parse(store.get('config:panel')).pmBot.blockedKeywords;
+  assert.ok(words.includes('你好 世界'), `candidate kept whole: ${words}`);
+  assert.equal(store.get(`banned:${VISITOR}`), '1', 'block button bans');
+  console.log('audit0102 blockcand ok');
+}
+{
+  // audit0102 限流超限不写 KV；名单索引播种失败不写死
+  const e1 = makeEnv();
+  e1.store.set(`verified:${VISITOR}`, '1');
+  const now = Date.now();
+  const stamps = [now - 3000, now - 2000, now - 1000];
+  e1.store.set(`msgrate:${VISITOR}`, JSON.stringify({ stamps }));
+  await handleUpdate(e1.env, msg(VISITOR, '在吗在吗', 261));
+  assert.deepEqual(JSON.parse(e1.store.get(`msgrate:${VISITOR}`)).stamps, stamps, 'over-limit no kv write');
+  assert.equal(sendsTo(e1.calls, ADMIN).length, 0, 'over-limit dropped');
+  const e2 = makeEnv();
+  e2.env.TOPIC_MAP.list = async () => { throw new Error('list down'); };
+  await handleUpdate(e2.env, msg(VISITOR, '广告来了', 262));
+  assert.equal(e2.store.get(`banned:${VISITOR}`), '1', 'ban still recorded');
+  assert.ok(!e2.store.has('bannedindex:1'), 'banned index not frozen on seed failure');
+  assert.ok(!e2.store.has('trustedindex:all'), 'trusted index not frozen on seed failure');
+  console.log('audit0102 rate/index ok');
+}
+{
+  // audit0102 跨机器人清单转发文字版；配置类型兜底
+  const { env, calls, store } = makeEnv();
+  env.BOT_TOKEN2 = 'tok2'; env.BOT_USERNAME2 = 'bot_two';
+  store.set('config:panel:1', store.get('config:panel'));
+  store.set('config:panel:2', store.get('config:panel'));
+  store.set(`verified:2:${VISITOR}`, '1');
+  await handleUpdate({ ...env, BOT_TAG: '2', BOT_TOKEN: 'tok2', BOT_TOKEN1: 'tok1' },
+    { message: { message_id: 271, from: { id: VISITOR, first_name: 'T' }, chat: { id: VISITOR, type: 'private' }, checklist: { title: '购物清单', tasks: [{ id: 1, text: '买菜' }] } } });
+  assert.ok(sendsTo(calls, ADMIN).some((c) => c.body.text.includes('购物清单') && c.body.text.includes('买菜')), 'cross-bot checklist text forwarded');
+  assert.ok(!sendsTo(calls, ADMIN).some((c) => c.body.text.includes('转发失败')), 'no forward failure for checklist');
+  const { normalize } = await import('../src/config.js');
+  const pm = normalize({ pmBot: { welcomeText: 123, botDescriptionText: 456, autoReplyEnabled: 'false' } });
+  assert.equal(pm.welcomeText, '123', 'welcome coerced');
+  assert.equal(pm.botDescriptionText.slice(0, 3), '456', 'description coerced');
+  assert.equal(pm.autoReplyEnabled, false, 'autoreply string false');
+  console.log('audit0102 checklist/config ok');
+}
+
 console.log('all fixes tests passed');

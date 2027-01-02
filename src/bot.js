@@ -59,7 +59,10 @@ async function bannedIds(env) {
 }
 async function updateBannedIndex(env, uid, add) {
   let idx = await readBannedIndex(env);
-  if (!idx) idx = (await listScopedIds(env, 'banned')) || []; // 索引还没建时先把旧封禁带进来
+  if (!idx) {
+    idx = await listScopedIds(env, 'banned'); // 索引还没建时先把旧封禁带进来
+    if (idx === null) return null; // list 失败别把只含一人的索引写死，旧封禁会从面板消失
+  }
   const id = String(uid);
   idx = add ? [...new Set([...idx, id])] : idx.filter((x) => x !== id);
   await put(env, bannedIndexKey(env), idx);
@@ -520,7 +523,10 @@ async function setTrusted(env, uid, on) {
   if (on) { await put(env, scopedKey(env, 'trusted', uid), '1'); await clearUserChallenge(env, uid); } else await del(env, scopedKey(env, 'trusted', uid));
   // 索引不存在（旧数据）时先从 trusted: 键播种，别一封禁就把旧白名单从面板抹掉
   let ids = await trustedIds(env);
-  if (ids === null) ids = (await seedTrustedIds(env)) || [];
+  if (ids === null) {
+    ids = await seedTrustedIds(env);
+    if (ids === null) return; // 播种失败不写索引，免得旧白名单被空/单人索引覆盖
+  }
   const next = on ? (ids.includes(String(uid)) ? ids : [...ids, String(uid)]) : ids.filter((x) => x !== String(uid));
   await put(env, scopedKey(env, 'trustedindex', 'all'), next);
 }
@@ -720,6 +726,17 @@ async function relayMedia(fromEnv, toEnv, msg, chatId) {
   }
 }
 
+// 跨机器人没法 copy 的特殊消息（清单/游戏/发票）：发文字版，内容不丢
+function specialText(msg) {
+  if (msg.checklist) {
+    const tasks = (msg.checklist.tasks || []).map((t) => `☐ ${t.text || ''}`).join('\n');
+    return `📋 ${msg.checklist.title || '清单'}${tasks ? `\n${tasks}` : ''}`;
+  }
+  if (msg.game) return `🎮 ${msg.game.title || ''}${msg.game.description ? `\n${msg.game.description}` : ''}`;
+  if (msg.invoice) return `🧾 ${msg.invoice.title || ''}${msg.invoice.description ? `\n${msg.invoice.description}` : ''}`;
+  return null;
+}
+
 async function rememberForward(env, msgId, uid, tag, candText) {
   await put(env, `fwd:1:${msgId}`, { uid, tag }, 30 * 86400); // 转发都投递到子一聊天
   // 加入屏蔽池按钮按这条转发消息记候选文案，别被访客后发的消息覆盖加错词
@@ -773,6 +790,8 @@ async function forwardToAdmins(env, msg) {
           ...(Number.isInteger(msg.poll.correct_option_id) ? { correct_option_id: msg.poll.correct_option_id } : {}),
           ...(msg.poll.explanation ? { explanation: msg.poll.explanation } : {}),
         });
+      } else if (specialText(msg)) {
+        copied = await tg(fwdEnv, 'sendMessage', { chat_id: admin, text: specialText(msg).slice(0, 3800) });
       } else {
         copied = await relayMedia(env, fwdEnv, msg, admin);
       }
@@ -824,9 +843,10 @@ async function rateLimited(env, key, limit, windowMs) {
   // 兼容旧固定窗口格式 {start,count}，旧键最多活一个窗口
   const stamps = (Array.isArray(cur?.stamps) ? cur.stamps : (cur?.start ? [cur.start] : []))
     .filter((t) => now - t < windowMs);
+  if (stamps.length >= limit) return true; // 超限不写 KV：刷屏不耗写配额，窗口也不被丢弃消息延长
   stamps.push(now);
-  await put(env, key, { stamps: stamps.slice(-(limit + 5)) }, Math.ceil(windowMs / 1000) + 60);
-  return stamps.length > limit;
+  await put(env, key, { stamps }, Math.ceil(windowMs / 1000) + 60);
+  return false;
 }
 
 // ---------- 入口 ----------
@@ -934,12 +954,15 @@ export async function handleUpdate(env, update) {
         cfgEnv = envForTag(env, tag);
         ({ raw: cfgRaw, pm: cfgPm } = await loadConfig(cfgEnv));
       }
-      if (cand?.text) {
+      // 候选文案里的分隔符（逗号/顿号等）换成空格：不然存进屏蔽池后会被
+      // parseKeywords 拆成几个短词，一句「你好，世界」变成两个屏蔽词乱封人
+      const candText = String(cand?.text || '').replace(/[\n,，;；、]+/g, ' ').trim();
+      if (candText) {
         const words = parseKeywords(cfgPm.blockedKeywords);
-        if (!words.includes(cand.text)) { words.push(cand.text); cfgPm.blockedKeywords = words.join('、'); await saveConfig(cfgEnv, cfgRaw, cfgPm); }
+        if (!words.includes(candText)) { words.push(candText); cfgPm.blockedKeywords = words.join('、'); await saveConfig(cfgEnv, cfgRaw, cfgPm); }
       }
       await ban(env.BOT_TOKEN2 ? envForTag(env, tag) : env, { id: uid }, '疑似人机', cand?.text || '', cfgPm.banNoticeText);
-      await tg(env, 'sendMessage', { chat_id: chatId, text: cand?.text ? '✅ 已加入屏蔽池并封禁' : '✅ 已封禁（无文字，未加入屏蔽池）' });
+      await tg(env, 'sendMessage', { chat_id: chatId, text: candText ? '✅ 已加入屏蔽池并封禁' : '✅ 已封禁（无文字，未加入屏蔽池）' });
       return;
     }
     if (data.startsWith('adm:mode:')) {
@@ -956,7 +979,9 @@ export async function handleUpdate(env, update) {
     if (data.startsWith('adm:set:')) {
       const action = data.slice(8);
       if (!PROMPTS[action]) return; // 未知设置动作不挂 pending，免得下一条消息被吞
-      await put(env, `adm_input:${cq.from.id}`, { action, panelMsgId: msgId }, 600);
+      // pending 绑面板所在聊天+到达机器人：管理员在另一个机器人聊天里打字
+      // 不能被当设置吞掉，更不能拿这边的 panelMsgId 去改那边同号的消息
+      await put(env, `adm_input:${cq.from.id}`, { action, panelMsgId: msgId, chatId, arrivalTag }, 600);
       return editPanel(env, chatId, msgId, PROMPTS[action] || '✏️ 请发送内容', [[{ text: '❌ 取消', callback_data: 'adm:cancelinput' }]], action === 'welcomeimg' ? pm.welcomeImageUrl : action === 'panelimg' ? pm.panelImageUrl : undefined);
     }
     if (data.startsWith('adm:banned:')) return section(env, pm, chatId, msgId, 'banned', Number(data.slice(11)) || 0);
@@ -996,9 +1021,9 @@ export async function handleUpdate(env, update) {
   const text = String(msg.text || '').trim();
 
   if (isAdmin(env, uid)) {
-    // 设置输入优先，绝不转发
+    // 设置输入优先，绝不转发（只认面板所在聊天发的；旧 pending 无 chatId 时照旧认）
     const pending = await getJSON(env, `adm_input:${uid}`);
-    if (pending?.action) {
+    if (pending?.action && (pending.chatId == null || (String(pending.chatId) === String(msg.chat.id) && (pending.arrivalTag || arrivalTag) === arrivalTag))) {
       const isImgAction = pending.action === 'welcomeimg' || pending.action === 'panelimg';
       if (isImgAction && !msg.photo?.length) { await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '🖼 请直接发图片，或点面板取消' }); return; }
       if (!isImgAction && !text) { await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: '✏️ 请发送文字内容，或点面板取消' }); return; }
@@ -1100,6 +1125,8 @@ export async function handleUpdate(env, update) {
         ...(Number.isInteger(msg.poll.correct_option_id) ? { correct_option_id: msg.poll.correct_option_id } : {}),
         ...(msg.poll.explanation ? { explanation: msg.poll.explanation } : {}),
       });
+    } else if (specialText(msg)) {
+      sent = await tg(replyEnv, 'sendMessage', { chat_id: Number(target.uid), text: specialText(msg).slice(0, 3800) });
     } else {
       // 管理员在子一发的媒体要回给子二访客：下载后用子二上传
       sent = await relayMedia(envForTag(env, arrivalTag), replyEnv, msg, Number(target.uid));

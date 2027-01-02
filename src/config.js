@@ -38,6 +38,13 @@ export function normalize(raw) {
   pm.autoReplyCooldownMinutes = Math.min(10080, Math.max(0, Number(pm.autoReplyCooldownMinutes) || 0));
   pm.autoReplyDeleteSec = Number.isFinite(Number(pm.autoReplyDeleteSec)) && Number(pm.autoReplyDeleteSec) >= 0 ? Math.min(86400, Number(pm.autoReplyDeleteSec)) : 5;
   pm.banNoticeText = typeof pm.banNoticeText === 'string' && pm.banNoticeText.trim() ? pm.banNoticeText : DEFAULTS.banNoticeText;
+  // 旧配置字段类型兜底：非字符串会让简介 slice/欢迎语发送直接崩
+  for (const k of ['blockedKeywords', 'welcomeText', 'welcomeImageUrl', 'botDescriptionText', 'autoReplyText', 'panelImageUrl']) {
+    if (pm[k] != null && typeof pm[k] !== 'string') pm[k] = String(pm[k]);
+  }
+  if (typeof pm.autoReplyEnabled !== 'boolean') {
+    pm.autoReplyEnabled = !(pm.autoReplyEnabled === false || pm.autoReplyEnabled === 'false' || pm.autoReplyEnabled === 0);
+  }
   return pm;
 }
 
